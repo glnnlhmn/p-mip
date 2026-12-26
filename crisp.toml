@@ -1,0 +1,12 @@
+# Path: crisp.toml
+schema_version = "1.0"
+
+[hooks]
+protected_branches = ["main"]
+require_path_headers = true
+block_secret_patterns = [".env", "*.pem", "*.key", "*secret*", "*credentials*"]
+pre_commit = ["branch_guard", "staged_hygiene"]
+
+[quality]
+lint_paths = ["src/", "tests/"]
+smoke_marker = "smoke"
