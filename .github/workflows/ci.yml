@@ -57,7 +57,7 @@ jobs:
           import pathlib, subprocess, sys, tomllib
           cfg = tomllib.loads(pathlib.Path("crisp.toml").read_text(encoding="utf-8"))
           q = cfg.get("quality", {})
-          cov_args = [f"--cov={m}" for m in q.get("cov_modules", ["crisp_ci"])]
+          cov_args = [f"--cov={m}" for m in q.get("cov_modules", ["p_mip"])]
           fail_under = q.get("cov_fail_under", 95)
           res = subprocess.run([
               "pytest",
@@ -81,7 +81,7 @@ jobs:
           idx = grades.index(max_grade)
           if idx + 1 < len(grades):
               fail_min = grades[idx + 1]
-              paths = q.get("radon_paths", ["src/crisp_ci"])
+              paths = q.get("radon_paths", ["src/p_mip"])
               res = subprocess.run(["radon", "cc", *paths, "-s", "-a", "-n", fail_min], capture_output=True, text=True, check=True)
               out = res.stdout.strip()
               if out:
