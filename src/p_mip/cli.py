@@ -37,42 +37,50 @@ def _validate_get_args(
     has_r = args.repo is not None
     has_d = args.details
 
-    if not any((has_p, has_P, has_i, has_I, has_s, has_r)):
-        parser.error(
-            "At least one target selector (-p, -P, -i, -I, or -s) is required."
-        )
-
-    if has_P and any((has_p, has_i, has_I, has_s, has_r, has_d)):
-        parser.error("-P/--projects cannot be combined with any other flag.")
-
-    if has_p and has_i:
-        parser.error("-p/--project cannot be combined with -i/--issue.")
-
-    if has_i and has_I:
-        parser.error("-i/--issue and -I/--issues are mutually exclusive.")
-
-    if has_i and not has_r:
-        parser.error("-i/--issue requires -r/--repo <owner/repo>.")
+    pre_rules: tuple[tuple[bool, str], ...] = (
+        (
+            not any((has_p, has_P, has_i, has_I, has_s, has_r)),
+            "At least one target selector (-p, -P, -i, -I, or -s) is required.",
+        ),
+        (
+            has_P and any((has_p, has_i, has_I, has_s, has_r, has_d)),
+            "-P/--projects cannot be combined with any other flag.",
+        ),
+        (has_p and has_i, "-p/--project cannot be combined with -i/--issue."),
+        (has_i and has_I, "-i/--issue and -I/--issues are mutually exclusive."),
+        (has_i and not has_r, "-i/--issue requires -r/--repo <owner/repo>."),
+        (has_s and not has_p, "-s/--sprint requires -p/--project."),
+        (
+            has_s and (has_i or has_r),
+            "-s/--sprint cannot be combined with -i/--issue or -r/--repo.",
+        ),
+    )
+    for invalid, message in pre_rules:
+        if invalid:
+            parser.error(message)
 
     if has_s:
-        if not has_p:
-            parser.error("-s/--sprint requires -p/--project.")
-        if has_i or has_r:
-            parser.error("-s/--sprint cannot be combined with -i/--issue or -r/--repo.")
         args.issues = True  # -s implies -I
         has_I = True
 
-    if has_I and not (has_p or has_r):
-        parser.error("-I/--issues requires either -p/--project or -r/--repo.")
-
-    if has_I and has_p and has_r:
-        parser.error("-p/--project and -r/--repo cannot be combined.")
-
-    if has_r and not (has_i or has_I):
-        parser.error("-r/--repo requires either -i/--issue or -I/--issues.")
-
-    if has_p and has_r:
-        parser.error("-p/--project and -r/--repo cannot be combined.")
+    post_rules: tuple[tuple[bool, str], ...] = (
+        (
+            has_I and not (has_p or has_r),
+            "-I/--issues requires either -p/--project or -r/--repo.",
+        ),
+        (
+            has_I and has_p and has_r,
+            "-p/--project and -r/--repo cannot be combined.",
+        ),
+        (
+            has_r and not (has_i or has_I),
+            "-r/--repo requires either -i/--issue or -I/--issues.",
+        ),
+        (has_p and has_r, "-p/--project and -r/--repo cannot be combined."),
+    )
+    for invalid, message in post_rules:
+        if invalid:
+            parser.error(message)
 
 
 def build_parser() -> argparse.ArgumentParser:
