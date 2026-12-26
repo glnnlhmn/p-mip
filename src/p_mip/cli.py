@@ -8,9 +8,10 @@ from __future__ import annotations
 import argparse
 import re
 from collections.abc import Sequence
+from pathlib import Path
 
 from p_mip import __version__
-from p_mip.config import load_config
+from p_mip.config import DEFAULT_RUNTIME_CONFIG, load_runtime_config
 from p_mip.errors import PMipError
 from p_mip.output import emit_error, emit_success
 
@@ -152,11 +153,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         _validate_get_args(parser, args)
 
     try:
-        cfg = load_config(args.config)
+        config_path = Path(args.config) if args.config else DEFAULT_RUNTIME_CONFIG
+        cfg = load_runtime_config(config_path)
         emit_success(
             command=args.command,
-            owner=cfg.owner,
-            owner_type=cfg.owner_type,
+            owner=cfg.name,
+            owner_type=cfg.type,
             args={
                 k: v for k, v in vars(args).items() if k not in {"command", "config"}
             },
