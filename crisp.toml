@@ -10,3 +10,6 @@ pre_commit = ["branch_guard", "staged_hygiene"]
 [quality]
 lint_paths = ["src/", "tests/"]
 smoke_marker = "smoke"
+cov_modules = ["p_mip.config"]
+cov_fail_under = 95
+radon_paths = ["src/p_mip"]
