@@ -1,0 +1,19 @@
+# Path: config/p_mip.toml
+# ==============================================================================
+# p-mip Runtime Configuration
+#
+# Per-user / per-machine settings for `mip`.
+#
+# Precedence for owner settings:
+#   1. Command-line flags (--owner, --owner-type)
+#   2. Environment variables (GH_PROJECT_OWNER, GH_PROJECT_OWNER_TYPE)
+#   3. Values defined in this file
+#   4. pyproject.toml ([tool.p_mip])
+# ==============================================================================
+
+[owner]
+# GitHub user or organization login that owns the target project(s).
+name = "glnnlhmn"
+
+# Account type: "user" (personal account) or "org" (organization).
+type = "user"
