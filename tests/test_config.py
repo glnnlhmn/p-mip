@@ -1,19 +1,21 @@
 """Path: tests/test_config.py
 
 Test suite for p_mip.config covering runtime config, owner precedence, and
-static schema validation (TC-01..TC-38).
+static schema validation (TC-01..TC-38), plus crisp.toml pre-push hook
+configuration regression check.
 
 Operational Role:
-    Exercises p_mip.config across Normal, Edge, and Rare scenarios using
-    module-level parametrized tables and shared tmp_path fixtures from
-    tests/conftest.py. Enforces owner precedence (CLI > Env > p_mip.toml >
-    pyproject.toml), schema field/workflow/label/view contracts, defensive
-    type/section guards, CRLF compatibility, ConfigError handling, and
-    dataclass immutability.
+ Exercises p_mip.config across Normal, Edge, and Rare scenarios using
+ module-level parametrized tables and shared tmp_path fixtures from
+ tests/conftest.py. Enforces owner precedence (CLI > Env > p_mip.toml >
+ pyproject.toml), schema field/workflow/label/view contracts, defensive
+ type/section guards, CRLF compatibility, ConfigError handling, and
+ dataclass immutability.
 """
 
 from __future__ import annotations
 
+import tomllib
 from collections.abc import Callable
 from dataclasses import FrozenInstanceError
 from pathlib import Path
@@ -28,7 +30,7 @@ from p_mip.config import (
     resolve_owner,
 )
 
-__version__ = "1.0.0+build.3"
+__version__ = "1.0.0+build.4"
 
 # ------------------------------------------------------------------------------
 # Module-level parameter sets (1:1 mapped to Config Test Review sheet)
@@ -80,7 +82,7 @@ OWNER_EDGE_CASES = [
     ),
     pytest.param(
         {"owner": None, "owner_type": None},
-        {"GH_PROJECT_OWNER": "   "},
+        {"GH_PROJECT_OWNER": " "},
         True,
         ("glnnlhmn", "user"),
         None,
@@ -135,7 +137,7 @@ RUNTIME_ERROR_CASES = [
         id="TC-27_missing_owner_section",
     ),
     pytest.param(
-        '[owner]\nname = "   "\ntype = "user"\n',
+        '[owner]\nname = " "\ntype = "user"\n',
         id="TC-28_blank_owner_name",
     ),
 ]
@@ -242,7 +244,7 @@ def test_resolve_owner_edge_cases_handled(
 # ==========================================================================
 # GROUP 4: Error Handling & Validation Failures
 # Note: Missing files, malformed TOML, invalid fields/workflows/labels, and
-#       defensive structural type guards.
+# defensive structural type guards.
 # ==========================================================================
 
 
@@ -422,6 +424,7 @@ def test_resolve_owner_precedence_returns_expected_owner(
     assert (owner.name, owner.type) == expected
 
 
+@pytest.mark.smoke
 @pytest.mark.integration
 def test_load_runtime_config_valid_toml_returns_owner_config(
     valid_owner_toml: Path,
@@ -432,6 +435,7 @@ def test_load_runtime_config_valid_toml_returns_owner_config(
     assert cfg.type == "user"
 
 
+@pytest.mark.smoke
 @pytest.mark.integration
 def test_load_schema_valid_toml_parses_all_sections(
     valid_schema_toml: Path,
@@ -518,7 +522,8 @@ def test_load_schema_wontfix_label_preserves_optional_flag(
 
 # ==========================================================================
 # GROUP 6: Integrity & Invariants
-# Note: Immutability guarantees on loaded configuration dataclasses.
+# Note: Immutability guarantees on loaded configuration dataclasses and
+# repository hook configuration invariants.
 # ==========================================================================
 
 
@@ -530,3 +535,19 @@ def test_load_runtime_config_dataclass_is_immutable(
     cfg = load_runtime_config(valid_owner_toml)
     with pytest.raises(FrozenInstanceError):
         cfg.name = "mutated"  # type: ignore[misc]
+
+
+@pytest.mark.integrity
+@pytest.mark.regression
+def test_crisp_toml_configures_pre_push_hooks_and_smoke_marker() -> None:
+    """Verify crisp.toml defines pre_push test/radon gates and smoke_marker."""
+    repo_root = Path(__file__).resolve().parent.parent
+    crisp_path = repo_root / "crisp.toml"
+    cfg = tomllib.loads(crisp_path.read_text(encoding="utf-8"))
+
+    hooks = cfg.get("hooks", {})
+    quality = cfg.get("quality", {})
+
+    assert hooks.get("pre_push") == ["branch_guard", "pytest_cov", "radon_cc"]
+    assert quality.get("smoke_marker") == "smoke"
+    assert quality.get("radon_max_grade") == "C"

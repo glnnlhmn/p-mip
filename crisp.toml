@@ -6,6 +6,7 @@ protected_branches = ["main"]
 require_path_headers = true
 block_secret_patterns = [".env", "*.pem", "*.key", "*secret*", "*credentials*"]
 pre_commit = ["branch_guard", "staged_hygiene"]
+pre_push = ["branch_guard", "pytest_cov", "radon_cc"]
 
 [quality]
 lint_paths = ["src/", "tests/"]
@@ -13,3 +14,4 @@ smoke_marker = "smoke"
 cov_modules = ["p_mip.config"]
 cov_fail_under = 95
 radon_paths = ["src/p_mip"]
+radon_max_grade = "C"
