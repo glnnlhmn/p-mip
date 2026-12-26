@@ -25,7 +25,9 @@ def _validate_repo(value: str) -> str:
     return value
 
 
-def _validate_get_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+def _validate_get_args(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> None:
     has_p = args.project is not None
     has_P = args.projects
     has_i = args.issue is not None
@@ -35,7 +37,9 @@ def _validate_get_args(parser: argparse.ArgumentParser, args: argparse.Namespace
     has_d = args.details
 
     if not any((has_p, has_P, has_i, has_I, has_s, has_r)):
-        parser.error("At least one target selector (-p, -P, -i, -I, or -s) is required.")
+        parser.error(
+            "At least one target selector (-p, -P, -i, -I, or -s) is required."
+        )
 
     if has_P and any((has_p, has_i, has_I, has_s, has_r, has_d)):
         parser.error("-P/--projects cannot be combined with any other flag.")
@@ -75,26 +79,67 @@ def build_parser() -> argparse.ArgumentParser:
         prog="mip",
         description="Raw JSON data extraction CLI for GitHub projects, open issues, and branches.",
     )
-    parser.add_argument("-V", "--version", action="version", version=f"p-mip {__version__}")
-    parser.add_argument("--config", metavar="PATH", help="Override P_MIP_CONFIG TOML file path.")
+    parser.add_argument(
+        "-V", "--version", action="version", version=f"p-mip {__version__}"
+    )
+    parser.add_argument(
+        "--config", metavar="PATH", help="Override P_MIP_CONFIG TOML file path."
+    )
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    get_parser = subparsers.add_parser("get", help="Extract raw JSON for projects or open issues.")
-    get_parser.add_argument("-p", "--project", type=int, metavar="NUM", help="Target project number.")
-    get_parser.add_argument("-P", "--projects", action="store_true", help="List all projects.")
-    get_parser.add_argument("-i", "--issue", type=int, metavar="NUM", help="Target issue number.")
-    get_parser.add_argument("-I", "--issues", action="store_true", help="List open issues.")
-    get_parser.add_argument("-s", "--sprint", type=int, metavar="NUM", help="Filter open issues by sprint.")
-    get_parser.add_argument("-r", "--repo", type=_validate_repo, metavar="OWNER/REPO", help="Repository (<owner/repo>).")
-    get_parser.add_argument("-d", "--details", action="store_true", help="Include full metadata/body content.")
+    get_parser = subparsers.add_parser(
+        "get", help="Extract raw JSON for projects or open issues."
+    )
+    get_parser.add_argument(
+        "-p", "--project", type=int, metavar="NUM", help="Target project number."
+    )
+    get_parser.add_argument(
+        "-P", "--projects", action="store_true", help="List all projects."
+    )
+    get_parser.add_argument(
+        "-i", "--issue", type=int, metavar="NUM", help="Target issue number."
+    )
+    get_parser.add_argument(
+        "-I", "--issues", action="store_true", help="List open issues."
+    )
+    get_parser.add_argument(
+        "-s", "--sprint", type=int, metavar="NUM", help="Filter open issues by sprint."
+    )
+    get_parser.add_argument(
+        "-r",
+        "--repo",
+        type=_validate_repo,
+        metavar="OWNER/REPO",
+        help="Repository (<owner/repo>).",
+    )
+    get_parser.add_argument(
+        "-d",
+        "--details",
+        action="store_true",
+        help="Include full metadata/body content.",
+    )
 
-    branches_parser = subparsers.add_parser("branches", help="List branches across linked repositories.")
-    branches_parser.add_argument("-p", "--project", type=int, metavar="NUM", help="Target project number.")
-    branches_parser.add_argument("-r", "--repo", type=_validate_repo, metavar="OWNER/REPO", help="Filter to one repository.")
+    branches_parser = subparsers.add_parser(
+        "branches", help="List branches across linked repositories."
+    )
+    branches_parser.add_argument(
+        "-p", "--project", type=int, metavar="NUM", help="Target project number."
+    )
+    branches_parser.add_argument(
+        "-r",
+        "--repo",
+        type=_validate_repo,
+        metavar="OWNER/REPO",
+        help="Filter to one repository.",
+    )
 
-    config_parser = subparsers.add_parser("config", help="Read-only environment and schema verification.")
-    config_parser.add_argument("-p", "--project", type=int, metavar="NUM", help="Target project number.")
+    config_parser = subparsers.add_parser(
+        "config", help="Read-only environment and schema verification."
+    )
+    config_parser.add_argument(
+        "-p", "--project", type=int, metavar="NUM", help="Target project number."
+    )
 
     return parser
 
@@ -112,7 +157,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             command=args.command,
             owner=cfg.owner,
             owner_type=cfg.owner_type,
-            args={k: v for k, v in vars(args).items() if k not in {"command", "config"}},
+            args={
+                k: v for k, v in vars(args).items() if k not in {"command", "config"}
+            },
             data={"status": "not_implemented_yet"},
         )
         return 0
