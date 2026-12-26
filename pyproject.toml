@@ -1,3 +1,4 @@
+# Path: pyproject.toml
 [build-system]
 requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
@@ -14,13 +15,52 @@ dependencies = []
 mip = "p_mip.cli:main"
 
 [project.optional-dependencies]
+test = [
+    "pytest>=8.0.0",            # Core test runner
+    "pytest-cov>=5.0.0",        # Statement and branch coverage plugin
+]
 dev = [
-    "pytest>=8.0",
+    "pytest>=8.0.0",
+    "pytest-cov>=5.0.0",
+    "ruff>=0.8.0",              # Unified Python 3.13 linter, formatter, and import sorter
+    "mypy>=1.8.0",              # Static type checker
+    "radon>=6.0.0",             # Cyclomatic complexity (cc), maintainability (mi), and raw SLOC analyzer
 ]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = "-ra -q"
+minversion = "8.0"
+addopts = "-ra -q --strict-markers --import-mode=importlib"
+testpaths = [
+    "tests",
+]
+pythonpath = ["src"]
+markers = [
+    "smoke: Fast sanity checks executed prior to commit (< 5s)",
+    "regression: Boundary, edge case, and defect tests verifying defensive rules",
+    "integration: Multi-component, filesystem, and external subprocess operations",
+    "unit: Isolated in-memory component tests with zero disk I/O",
+    "integrity: Schema, enum parity, and manifest drift verification",
+]
+
+[tool.coverage.run]
+branch = true                   # Require both statement and branch path coverage
+source = ["src"]
+omit = [
+    "tests/*",
+    "temp/*",
+    "gtemp/*",
+    "*/__init__.py",
+]
+
+[tool.coverage.report]
+fail_under = 95                 # Minimum workspace-wide gate
+precision = 2
+show_missing = true
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    "@(abc\\.)?abstractmethod",
+]

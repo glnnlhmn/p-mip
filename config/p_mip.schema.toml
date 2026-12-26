@@ -1,0 +1,113 @@
+# Path: config/p_mip.schema.toml
+# ==============================================================================
+# p-mip GitHub Project Schema
+#
+# Static, portable contract defining baseline project defaults, custom fields,
+# workflows, saved project views, and repository labels used by `mip` for
+# read-only schema verification and extraction.
+#
+# Validation Levels (used for read-only reporting/messaging):
+#   - Project & Fields : REQUIRED
+#   - Workflows        : REQUIRED
+#   - Labels           : MINIMUM SET (extra repo labels are allowed)
+#   - Views            : SUGGESTIONS ONLY (must be configured manually;
+#                        sprint filters are expected to change)
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# Project Defaults (REQUIRED)
+#
+# Baseline automation settings expected on any target GitHub Project v2 board.
+# Specific project numbers and repositories are passed as CLI parameters.
+# ------------------------------------------------------------------------------
+[project]
+# Expected state of the built-in "Auto-add to project" workflow.
+auto_add = true
+
+# Expected state of built-in issue status sync workflows (close/reopen).
+issue_status_sync = true
+
+# ------------------------------------------------------------------------------
+# Project Custom Fields (REQUIRED)
+# Supported types: "single_select", "text", "number", "date".
+# ------------------------------------------------------------------------------
+[project.fields]
+"Actual (hrs)" = { type = "number" }
+"LOE (hrs)" = { type = "number" }
+Priority = { type = "single_select", options = ["High", "Medium", "Low"] }
+Sequence = { type = "number" }
+Sprint = { type = "text" }
+Status = { type = "single_select", options = ["Backlog", "Todo", "In Progress", "Done"] }
+"Target Date" = { type = "date" }
+
+# ------------------------------------------------------------------------------
+# Project Workflows (REQUIRED - built-in GitHub Projects v2 automations)
+# ------------------------------------------------------------------------------
+[project.workflows]
+auto_add_sub_issues = false
+auto_add_to_project = { enabled = true, filter = "is:issue is:open" }
+auto_archive_items = false
+auto_close_issue = true
+code_changes_requested = false
+code_review_approved = false
+item_added_to_project = true
+item_closed = true
+item_reopened = true
+pr_linked_to_issue = true
+pr_merged = true
+sync_with_issue_status = true
+
+# ------------------------------------------------------------------------------
+# Project Views (SUGGESTIONS ONLY)
+# Views must be configured manually in GitHub Projects v2. Sprint filters (such
+# as in active_sprint) are expected to change and are recorded as a reference.
+# ------------------------------------------------------------------------------
+[project.views.active_sprint]
+# NOTE: Expected to change as sprints advance; update manually in the UI.
+filter = "-status:Backlog -sprint::3"
+group_by = []
+layout = "BOARD_LAYOUT"
+name = "Active Sprint"
+sort_by = ["Sequence:ASC"]
+visible_fields = ["Title", "Assignees", "Status", "Labels", "Sprint", "Sequence", "LOE (hrs)", "Target Date", "Priority"]
+
+[project.views.full_backlog]
+filter = "-status:Done"
+group_by = []
+layout = "TABLE_LAYOUT"
+name = "Full Backlog"
+sort_by = ["Sprint:ASC", "Sequence:ASC"]
+visible_fields = ["Title", "Assignees", "Status", "Labels", "Sprint", "Sequence", "LOE (hrs)", "Target Date", "Priority"]
+
+[project.views.milestones]
+filter = ""
+group_by = ["Sprint"]
+layout = "ROADMAP_LAYOUT"
+name = "Milestones"
+sort_by = ["Sprint:ASC", "Sequence:ASC"]
+visible_fields = ["Title", "Assignees", "Status", "Labels", "Sprint", "Sequence", "LOE (hrs)", "Target Date", "Priority"]
+
+# ------------------------------------------------------------------------------
+# Repository Labels (MINIMUM SET)
+# Minimum standard label set expected on linked repositories.
+# ------------------------------------------------------------------------------
+[repo.labels]
+# Built-in GitHub labels
+bug = { color = "D73A4A", required = true, description = "Something isn't working" }
+documentation = { color = "1D76DB", required = true, description = "Improvements or additions to documentation" }
+enhancement = { color = "BFDADC", required = true, description = "New feature or request" }
+wontfix = { color = "ffffff", required = false, description = "This will not be worked on" }
+
+# Custom labels
+blocked = { color = "b60205", required = true, description = "Blocked by dependency or external constraint" }
+ci = { color = "0E8A16", required = true, description = "GitHub Actions workflows and repo automation" }
+cli = { color = "5319E7", required = true, description = "Operational CLI commands and entrypoints" }
+config = { color = "F9D0C4", required = true, description = "pyproject.toml, tooling manifests, and settings" }
+dependencies = { color = "0366D6", required = true, description = "pyproject.toml dependency updates and pruning" }
+git-hooks = { color = "FBCA04", required = true, description = "Local pre-commit and pre-push Git hook plumbing" }
+metrics = { color = "1D76DB", required = true, description = "Telemetry reporting and quality gate tracking" }
+refactor = { color = "D4C5F9", required = true, description = "Code restructuring without behavior changes" }
+release = { color = "C2E0C6", required = true, description = "Version bumps, changelogs, and release prep" }
+structure = { color = "0E8A16", required = true, description = "Package layout, namespaces, and repository organization" }
+tech-debt = { color = "C5DEF5", required = true, description = "Cleanup, coverage/complexity fixes, retiring legacy code" }
+testing = { color = "FEF2C0", required = true, description = "Test suites, fixtures, and verification" }

@@ -39,7 +39,12 @@ def run_gh(args: list[str], *, check: bool = True) -> subprocess.CompletedProces
     if check and proc.returncode != 0:
         stderr = (proc.stderr or "").strip()
         lower = stderr.lower()
-        if "not logged in" in lower or "auth login" in lower or "http 401" in lower or "http 403" in lower:
+        if (
+            "not logged in" in lower
+            or "auth login" in lower
+            or "http 401" in lower
+            or "http 403" in lower
+        ):
             raise GhAuthError(
                 "GitHub CLI authentication or scope check failed.",
                 details={"returncode": proc.returncode, "gh_stderr": stderr},
