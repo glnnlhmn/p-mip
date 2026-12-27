@@ -1,0 +1,58 @@
+{
+  "_path": "tests/fixtures/project_fields.json",
+  "fields": [
+    {
+      "name": "Status",
+      "dataType": "SINGLE_SELECT",
+      "options": [
+        {
+          "name": "Backlog"
+        },
+        {
+          "name": "Todo"
+        },
+        {
+          "name": "In Progress"
+        },
+        {
+          "name": "Done"
+        }
+      ]
+    },
+    {
+      "name": "Priority",
+      "dataType": "SINGLE_SELECT",
+      "options": [
+        {
+          "name": "High"
+        },
+        {
+          "name": "Medium"
+        },
+        {
+          "name": "Low"
+        }
+      ]
+    },
+    {
+      "name": "Sprint",
+      "dataType": "NUMBER"
+    },
+    {
+      "name": "Target Date",
+      "dataType": "DATE"
+    },
+    {
+      "name": "Sequence",
+      "dataType": "NUMBER"
+    },
+    {
+      "name": "LOE (hrs)",
+      "dataType": "NUMBER"
+    },
+    {
+      "name": "Actual (hrs)",
+      "dataType": "NUMBER"
+    }
+  ]
+}

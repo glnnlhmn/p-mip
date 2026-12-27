@@ -1,0 +1,15 @@
+{
+  "_path": "tests/fixtures/project_items.json",
+  "items": [
+    {
+      "content": {
+        "repository": "glnnlhmn/p-mip"
+      }
+    },
+    {
+      "content": {
+        "repository": "glnnlhmn/crisp-ci"
+      }
+    }
+  ]
+}
