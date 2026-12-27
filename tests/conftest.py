@@ -6,13 +6,14 @@ Operational Role:
  Provides universal, filesystem-isolated fixtures (synthetic TOML payload
  writers, valid runtime and schema config files, minimal schema variants,
  environment variable isolation, mock CLI argument factories, read-only guard
- constants, and a shared offline ``gh`` subprocess runner factory backed by
- JSON payloads in ``tests/fixtures/``) so every test module in tests/ can run
+ constants, shared JSON/stream helpers, and offline ``gh`` subprocess runner
+ and project inspection fixtures) so every test module in tests/ can run
  deterministically without touching live repository configs or shell state.
 """
 
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 from collections.abc import Callable
@@ -21,7 +22,9 @@ from typing import Any
 
 import pytest
 
-__version__ = "1.0.0+build.4"
+from p_mip.config import OwnerConfig
+
+__version__ = "1.0.0+build.5"
 
 # ------------------------------------------------------------------------------
 # Read-only guard constants
@@ -141,6 +144,14 @@ def load_json_fixture(filename: str) -> dict[str, Any]:
     return data
 
 
+def parse_json_stream(stream: io.StringIO) -> dict[str, Any]:
+    """Parse the single JSON envelope written to an in-memory stream."""
+    raw = stream.getvalue()
+    assert raw.strip() != ""
+    payload: dict[str, Any] = json.loads(raw)
+    return payload
+
+
 def _make_completed_process(
     args: list[str],
     stdout: str = "",
@@ -159,6 +170,40 @@ def _make_completed_process(
 # ------------------------------------------------------------------------------
 # Shared pytest fixtures
 # ------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def sample_owner() -> OwnerConfig:
+    """Return a deterministic OwnerConfig for offline command tests."""
+    return OwnerConfig(name="glnnlhmn", type="user")
+
+
+@pytest.fixture
+def sample_project_view() -> dict[str, Any]:
+    """Return a sample GitHub Projects v2 view payload."""
+    return {
+        "number": 5,
+        "title": "p-mip: First Light",
+        "shortDescription": "Core CLI build",
+        "url": "https://github.com/users/glnnlhmn/projects/5",
+        "readme": "# Project README",
+        "closed": False,
+    }
+
+
+@pytest.fixture
+def sample_project_fields_list() -> list[dict[str, Any]]:
+    """Return mixed custom field definitions for project inspection tests."""
+    return [
+        {
+            "name": "Status",
+            "type": "ProjectV2SingleSelectField",
+            "options": [{"name": "Todo"}],
+        },
+        {"name": "Sprint", "type": "ProjectV2Field"},
+        {"name": "Target Date", "type": "ProjectV2Field"},
+        {"name": "Notes", "type": "ProjectV2Field"},
+    ]
 
 
 @pytest.fixture
