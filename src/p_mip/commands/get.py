@@ -1,17 +1,20 @@
 """Path: src/p_mip/commands/get.py
 
-Read-only GitHub Projects v2 inspection for ``mip get -P`` and ``mip get -p``.
+Read-only GitHub Projects v2 and issue inspection for ``mip get``.
 
 Operational Role:
- Executes strictly non-mutating ``gh`` CLI queries against the configured
- owner and target GitHub Projects v2 board:
+ Executes strictly non-mutating ``gh`` CLI queries across projects, sprints,
+ repositories, and individual issues:
  - ``mip get -P`` prints open projects as comma-separated lines to stdout
    (``number, title, description``) with no JSON envelope or file output.
- - ``mip get -p <NUM>`` emits core project metadata and custom field
-   definitions in the standard JSON envelope.
- - ``mip get -p <NUM> -d`` expands the ``-p`` payload with the project
-   ``readme`` and summary counts (``open``, ``closed``, ``todo``,
-   ``backlog``, ``blocked``).
+ - ``mip get -p <NUM> [-d]`` emits project metadata, custom fields, and
+   (with ``-d``) ``readme`` plus summary counts.
+ - ``mip get -p <NUM> -I [-d]`` returns open and closed project issues sorted
+   by repository, with ``state`` distinct from board ``Status``.
+ - ``mip get -p <NUM> -s <NUM> [-I] [-d]`` computes numeric sprint summaries
+   (``open``, ``closed``, ``todo``, ``blocked``) and optionally lists issues.
+ - ``mip get -r <owner/repo> -I [-d]`` lists open repository issues only.
+ - ``mip get -r <owner/repo> -i <NUM> [-d]`` returns a single issue.
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ from p_mip.errors import ConfigInvalidError, GhInvalidJsonError, PMipError
 from p_mip.gh_client import run_gh_json
 from p_mip.output import emit_error, emit_success
 
-__version__ = "1.0.0+build.3"
+__version__ = "1.0.0+build.5"
 
 __all__ = ["run_get"]
 
@@ -63,22 +66,44 @@ def _extract_item_labels(item: dict[str, Any]) -> set[str]:
     return names
 
 
+def _extract_name_list(raw: Any, key: str) -> list[str]:
+    """Normalize a list of strings or dicts into a list of non-empty strings."""
+    if not isinstance(raw, list):
+        return []
+    result: list[str] = []
+    for entry in raw:
+        if isinstance(entry, str) and entry.strip():
+            result.append(entry.strip())
+        elif isinstance(entry, dict) and entry.get(key):
+            result.append(str(entry[key]).strip())
+    return result
+
+
+def _extract_milestone_title(raw: Any) -> str | None:
+    """Return the milestone title string if present."""
+    if isinstance(raw, dict) and raw.get("title"):
+        return str(raw["title"]).strip()
+    return str(raw).strip() if isinstance(raw, str) and raw.strip() else None
+
+
+def _item_state(item: dict[str, Any], content: dict[str, Any]) -> str:
+    """Return normalized lowercase issue state from content or item fallback."""
+    return str(content.get("state") or item.get("state") or "").strip().lower()
+
+
 def _tally_item(counts: dict[str, int], item: dict[str, Any]) -> None:
     """Update summary counters for a single project item dict."""
-    # Bind raw_content first so mypy narrows away None on .get() calls.
     raw_content = item.get("content")
     content = raw_content if isinstance(raw_content, dict) else {}
-    state = str(content.get("state") or item.get("state") or "").strip().lower()
-    if state == "open":
-        counts["open"] += 1
-    elif state == "closed":
-        counts["closed"] += 1
+    state = _item_state(item, content)
+    if state in ("open", "closed"):
+        counts[state] += 1
 
     # Board Status column drives todo and backlog tallies.
     status = str(item.get("status") or "").strip().lower()
     if status == "todo":
         counts["todo"] += 1
-    elif status == "backlog":
+    elif status == "backlog" and "backlog" in counts:
         counts["backlog"] += 1
 
     # Count any item carrying the ``blocked`` label regardless of Status.
@@ -95,10 +120,82 @@ def _summarize_project_items(items: list[dict[str, Any]]) -> dict[str, int]:
         "backlog": 0,
         "blocked": 0,
     }
-    # _fetch_project_items already filters out non-dict entries.
     for item in items:
         _tally_item(counts, item)
     return counts
+
+
+def _summarize_sprint_items(items: list[dict[str, Any]]) -> dict[str, int]:
+    """Compute open, closed, todo, and blocked counts for a sprint."""
+    counts = {
+        "open": 0,
+        "closed": 0,
+        "todo": 0,
+        "blocked": 0,
+    }
+    for item in items:
+        _tally_item(counts, item)
+    return counts
+
+
+def _attach_project_details(
+    issue: dict[str, Any],
+    item: dict[str, Any],
+    content: dict[str, Any],
+) -> None:
+    """Attach expanded ``-d`` metadata fields onto a normalized project issue."""
+    issue["labels"] = _extract_name_list(item.get("labels"), "name")
+    issue["assignees"] = _extract_name_list(item.get("assignees"), "login")
+    issue["milestone"] = _extract_milestone_title(item.get("milestone"))
+    issue["body"] = content.get("body") or ""
+    issue["comments"] = content.get("comments") or []
+
+
+def _normalize_project_issue(
+    item: dict[str, Any],
+    *,
+    details: bool,
+) -> dict[str, Any] | None:
+    """Convert a project item into a normalized issue dict, or None for drafts."""
+    raw_content = item.get("content")
+    content = raw_content if isinstance(raw_content, dict) else {}
+    repo = str(content.get("repository") or "").strip()
+    if not repo:
+        return None
+
+    issue: dict[str, Any] = {
+        "repo": repo,
+        "number": content.get("number"),
+        "title": content.get("title") or item.get("title") or "",
+        "state": _item_state(item, content),
+        "status": item.get("status") or "",
+        "sprint": item.get("sprint"),
+    }
+    if details:
+        _attach_project_details(issue, item, content)
+    return issue
+
+
+def _normalize_repo_issue(
+    raw: dict[str, Any],
+    *,
+    details: bool,
+) -> dict[str, Any]:
+    """Convert a ``gh issue view/list`` payload into a normalized issue dict."""
+    issue: dict[str, Any] = {
+        "number": raw.get("number"),
+        "title": raw.get("title") or "",
+        "state": str(raw.get("state") or "").strip().lower(),
+        "url": raw.get("url"),
+    }
+    if details:
+        issue["labels"] = _extract_name_list(raw.get("labels"), "name")
+        issue["assignees"] = _extract_name_list(raw.get("assignees"), "login")
+        issue["milestone"] = _extract_milestone_title(raw.get("milestone"))
+        issue["status"] = raw.get("status") or ""
+        issue["body"] = raw.get("body") or ""
+        issue["comments"] = raw.get("comments") or []
+    return issue
 
 
 # ------------------------------------------------------------------------------
@@ -183,7 +280,7 @@ def _fetch_project_items(
     owner: OwnerConfig,
     project_number: int,
 ) -> list[dict[str, Any]]:
-    """Fetch all items on a project board (reused by Issue #4)."""
+    """Fetch all items on a project board."""
     payload = run_gh_json(
         [
             "project",
@@ -201,6 +298,60 @@ def _fetch_project_items(
             details={"project": project_number},
         )
     return [item for item in payload["items"] if isinstance(item, dict)]
+
+
+def _fetch_repo_issues(repo: str, *, details: bool) -> list[dict[str, Any]]:
+    """Fetch open issues only for a single GitHub repository."""
+    fields = "number,title,state,url"
+    if details:
+        fields = "number,title,state,url,labels,assignees,milestone,body,comments"
+    payload = run_gh_json(
+        [
+            "issue",
+            "list",
+            "--repo",
+            repo,
+            "--state",
+            "open",
+            "--json",
+            fields,
+        ]
+    )
+    if not isinstance(payload, list):
+        raise GhInvalidJsonError(
+            "Unexpected payload shape from gh issue list.",
+            details={"repo": repo},
+        )
+    return [item for item in payload if isinstance(item, dict)]
+
+
+def _fetch_single_issue(
+    repo: str,
+    issue_number: int,
+    *,
+    details: bool,
+) -> dict[str, Any]:
+    """Fetch metadata for a single GitHub repository issue."""
+    fields = "number,title,state,url"
+    if details:
+        fields = "number,title,state,url,labels,assignees,milestone,body,comments"
+    payload = run_gh_json(
+        [
+            "issue",
+            "view",
+            str(issue_number),
+            "--repo",
+            repo,
+            "--json",
+            fields,
+        ]
+    )
+    if not isinstance(payload, dict):
+        raise GhInvalidJsonError(
+            "Unexpected payload shape from gh issue view.",
+            details={"repo": repo, "issue": issue_number},
+        )
+    return payload
 
 
 # ------------------------------------------------------------------------------
@@ -235,7 +386,6 @@ def _handle_single_project(
         "url": project.get("url"),
         "fields": fields,
     }
-    # Only include readme and item summary counts when -d is explicitly set.
     if details:
         items = _fetch_project_items(owner, project_number)
         data["readme"] = project.get("readme") or ""
@@ -252,33 +402,191 @@ def _handle_single_project(
     return 0
 
 
+def _handle_project_issues(
+    owner: OwnerConfig,
+    project_number: int,
+    *,
+    sprint: int | None,
+    list_issues: bool,
+    details: bool,
+    stream: Any,
+) -> int:
+    """Emit project-scoped issues and/or numeric sprint summary counts."""
+    raw_items = _fetch_project_items(owner, project_number)
+    if sprint is not None:
+        scoped_items = [item for item in raw_items if item.get("sprint") == sprint]
+    else:
+        scoped_items = raw_items
+
+    data: dict[str, Any] = {}
+    args_meta: dict[str, Any] = {
+        "project": project_number,
+        "list_issues": list_issues,
+        "details": details,
+    }
+    if sprint is not None:
+        args_meta["sprint"] = sprint
+        data["sprint"] = sprint
+        data["summary"] = _summarize_sprint_items(scoped_items)
+
+    if list_issues:
+        normalized = [
+            issue
+            for item in scoped_items
+            if (issue := _normalize_project_issue(item, details=details)) is not None
+        ]
+        normalized.sort(key=lambda entry: (entry["repo"], entry["number"] or 0))
+        data["issues"] = normalized
+
+    emit_success(
+        command="get",
+        owner=owner.name,
+        owner_type=owner.type,
+        args=args_meta,
+        data=data,
+        stream=stream,
+    )
+    return 0
+
+
+def _handle_repo_mode(
+    owner: OwnerConfig,
+    repo: str,
+    *,
+    issue_number: int | None,
+    details: bool,
+    stream: Any,
+) -> int:
+    """Emit open repository issues or a single issue JSON envelope."""
+    if issue_number is not None:
+        raw_issue = _fetch_single_issue(repo, issue_number, details=details)
+        data: dict[str, Any] = {
+            "issue": _normalize_repo_issue(raw_issue, details=details),
+        }
+        args_meta: dict[str, Any] = {
+            "repo": repo,
+            "issue": issue_number,
+            "details": details,
+        }
+    else:
+        raw_issues = _fetch_repo_issues(repo, details=details)
+        data = {
+            "issues": [
+                _normalize_repo_issue(entry, details=details) for entry in raw_issues
+            ],
+        }
+        args_meta = {
+            "repo": repo,
+            "list_issues": True,
+            "details": details,
+        }
+
+    emit_success(
+        command="get",
+        owner=owner.name,
+        owner_type=owner.type,
+        args=args_meta,
+        data=data,
+        stream=stream,
+    )
+    return 0
+
+
+def _validate_flag_conflicts(
+    *,
+    list_projects: bool,
+    project_number: int | None,
+    list_issues: bool,
+    sprint: int | None,
+    repo: str | None,
+    issue_number: int | None,
+    details: bool,
+) -> ConfigInvalidError | None:
+    """Reject incompatible or missing primary flag combinations."""
+    other_flags = (
+        project_number is not None,
+        details,
+        list_issues,
+        sprint is not None,
+        repo is not None,
+        issue_number is not None,
+    )
+    if list_projects and any(other_flags):
+        return ConfigInvalidError(
+            "Flag -P cannot be combined with other selection flags.",
+            details={"list_projects": True},
+        )
+    if project_number is not None and repo is not None:
+        return ConfigInvalidError(
+            "Flags -p and -r are mutually exclusive.",
+            details={"project": project_number, "repo": repo},
+        )
+    if issue_number is not None and repo is None:
+        return ConfigInvalidError(
+            "Flag -i requires -r <owner/repo>.",
+            details={"issue": issue_number},
+        )
+    if sprint is not None and project_number is None:
+        return ConfigInvalidError(
+            "Flag -s requires -p <NUM>.",
+            details={"sprint": sprint},
+        )
+    if not list_projects and project_number is None and repo is None:
+        return ConfigInvalidError(
+            "Specify -P, -p <NUM>, or -r <owner/repo>.",
+            details={"list_projects": list_projects},
+        )
+    return None
+
+
+def _validate_positive_bounds(
+    *,
+    project_number: int | None,
+    sprint: int | None,
+    issue_number: int | None,
+) -> ConfigInvalidError | None:
+    """Ensure provided numeric identifiers are strictly positive integers."""
+    checks = (
+        ("project", "Project", project_number),
+        ("sprint", "Sprint", sprint),
+        ("issue", "Issue", issue_number),
+    )
+    for key, label, value in checks:
+        if value is not None and value <= 0:
+            return ConfigInvalidError(
+                f"{label} number must be a positive integer.",
+                details={key: value},
+            )
+    return None
+
+
 def _validate_args(
     *,
     list_projects: bool,
     project_number: int | None,
+    list_issues: bool,
+    sprint: int | None,
+    repo: str | None,
+    issue_number: int | None,
     details: bool,
 ) -> ConfigInvalidError | None:
-    """Validate flag combinations and project number bounds for Issue #3."""
-    if list_projects and (project_number is not None or details):
-        return ConfigInvalidError(
-            "Flag -P cannot be combined with -p or -d.",
-            details={
-                "list_projects": list_projects,
-                "project": project_number,
-                "details": details,
-            },
-        )
-    if not list_projects and project_number is None:
-        return ConfigInvalidError(
-            "Specify either -P or -p <NUM>.",
-            details={"list_projects": list_projects, "project": project_number},
-        )
-    if project_number is not None and project_number <= 0:
-        return ConfigInvalidError(
-            "Project number must be a positive integer.",
-            details={"project": project_number},
-        )
-    return None
+    """Validate flag combinations and positive bounds across Issue #3 and #4."""
+    conflict_err = _validate_flag_conflicts(
+        list_projects=list_projects,
+        project_number=project_number,
+        list_issues=list_issues,
+        sprint=sprint,
+        repo=repo,
+        issue_number=issue_number,
+        details=details,
+    )
+    if conflict_err is not None:
+        return conflict_err
+    return _validate_positive_bounds(
+        project_number=project_number,
+        sprint=sprint,
+        issue_number=issue_number,
+    )
 
 
 # ------------------------------------------------------------------------------
@@ -290,18 +598,26 @@ def run_get(
     *,
     list_projects: bool = False,
     project_number: int | None = None,
+    list_issues: bool = False,
+    sprint: int | None = None,
+    repo: str | None = None,
+    issue_number: int | None = None,
     details: bool = False,
     config_path: Path = DEFAULT_RUNTIME_CONFIG,
     stream: Any = None,
     err_stream: Any = None,
 ) -> int:
-    """Execute ``mip get -P`` or ``mip get -p <NUM> [-d]``.
+    """Execute ``mip get`` across project, sprint, repo, and issue modes.
 
     Returns ``0`` on success, or ``1`` on validation/config/gh errors.
     """
     validation_err = _validate_args(
         list_projects=list_projects,
         project_number=project_number,
+        list_issues=list_issues,
+        sprint=sprint,
+        repo=repo,
+        issue_number=issue_number,
         details=details,
     )
     if validation_err is not None:
@@ -318,7 +634,24 @@ def run_get(
     try:
         if list_projects:
             return _handle_list_projects(owner, stream=stream)
+        if repo is not None:
+            return _handle_repo_mode(
+                owner,
+                repo,
+                issue_number=issue_number,
+                details=details,
+                stream=stream,
+            )
         assert project_number is not None
+        if list_issues or sprint is not None:
+            return _handle_project_issues(
+                owner,
+                project_number,
+                sprint=sprint,
+                list_issues=list_issues,
+                details=details,
+                stream=stream,
+            )
         return _handle_single_project(
             owner,
             project_number,

@@ -7,7 +7,7 @@ Operational Role:
  writers, valid runtime and schema config files, minimal schema variants,
  environment variable isolation, mock CLI argument factories, read-only guard
  constants, shared JSON/stream helpers, and offline ``gh`` subprocess runner
- and project inspection fixtures) so every test module in tests/ can run
+ and project/issue inspection fixtures) so every test module in tests/ can run
  deterministically without touching live repository configs or shell state.
 """
 
@@ -24,7 +24,7 @@ import pytest
 
 from p_mip.config import OwnerConfig
 
-__version__ = "1.0.0+build.5"
+__version__ = "1.0.0+build.6"
 
 # ------------------------------------------------------------------------------
 # Read-only guard constants
@@ -203,6 +203,58 @@ def sample_project_fields_list() -> list[dict[str, Any]]:
         {"name": "Sprint", "type": "ProjectV2Field"},
         {"name": "Target Date", "type": "ProjectV2Field"},
         {"name": "Notes", "type": "ProjectV2Field"},
+    ]
+
+
+@pytest.fixture
+def sample_multi_repo_project_items() -> list[dict[str, Any]]:
+    """Return sample project items spanning multiple repos, sprints, and states."""
+    return [
+        {
+            "status": "Todo",
+            "sprint": 1,
+            "labels": ["enhancement", "blocked"],
+            "assignees": ["glnnlhmn"],
+            "milestone": {"title": "First Light"},
+            "content": {
+                "repository": "glnnlhmn/p-mip",
+                "number": 4,
+                "title": "Query open issues",
+                "state": "OPEN",
+                "body": "Implement -I, -s, -i, -r.",
+                "comments": [{"author": "glnnlhmn", "body": "Scope locked."}],
+            },
+        },
+        {
+            "status": "Done",
+            "sprint": 1,
+            "labels": ["enhancement"],
+            "assignees": [],
+            "milestone": {"title": "First Light"},
+            "content": {
+                "repository": "glnnlhmn/crisp-ci",
+                "number": 12,
+                "title": "Add pre-push gate",
+                "state": "CLOSED",
+                "body": "Merged via PR.",
+                "comments": [],
+            },
+        },
+        {
+            "status": "Backlog",
+            "sprint": 2,
+            "labels": ["bug"],
+            "assignees": [],
+            "milestone": None,
+            "content": {
+                "repository": "glnnlhmn/p-mip",
+                "number": 9,
+                "title": "Update docs",
+                "state": "OPEN",
+                "body": "Sync README with live CLI.",
+                "comments": [],
+            },
+        },
     ]
 
 
