@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from p_mip import __version__
+from p_mip.commands.config import run_config
 from p_mip.config import DEFAULT_RUNTIME_CONFIG, load_runtime_config
 from p_mip.errors import PMipError
 from p_mip.output import emit_error, emit_success
@@ -26,9 +27,18 @@ def _validate_repo(value: str) -> str:
     return value
 
 
-def _validate_get_args(
-    parser: argparse.ArgumentParser, args: argparse.Namespace
+def _check_rules(
+    parser: argparse.ArgumentParser,
+    rules: tuple[tuple[bool, str], ...],
 ) -> None:
+    """Abort with argparse error on the first violated rule."""
+    for invalid, message in rules:
+        if invalid:
+            parser.error(message)
+
+
+def _get_pre_rules(args: argparse.Namespace) -> tuple[tuple[bool, str], ...]:
+    """Return pre-implication validation rules for ``mip get``."""
     has_p = args.project is not None
     has_P = args.projects
     has_i = args.issue is not None
@@ -37,7 +47,7 @@ def _validate_get_args(
     has_r = args.repo is not None
     has_d = args.details
 
-    pre_rules: tuple[tuple[bool, str], ...] = (
+    return (
         (
             not any((has_p, has_P, has_i, has_I, has_s, has_r)),
             "At least one target selector (-p, -P, -i, -I, or -s) is required.",
@@ -55,15 +65,16 @@ def _validate_get_args(
             "-s/--sprint cannot be combined with -i/--issue or -r/--repo.",
         ),
     )
-    for invalid, message in pre_rules:
-        if invalid:
-            parser.error(message)
 
-    if has_s:
-        args.issues = True  # -s implies -I
-        has_I = True
 
-    post_rules: tuple[tuple[bool, str], ...] = (
+def _get_post_rules(args: argparse.Namespace) -> tuple[tuple[bool, str], ...]:
+    """Return post-implication validation rules for ``mip get``."""
+    has_p = args.project is not None
+    has_i = args.issue is not None
+    has_I = args.issues
+    has_r = args.repo is not None
+
+    return (
         (
             has_I and not (has_p or has_r),
             "-I/--issues requires either -p/--project or -r/--repo.",
@@ -78,9 +89,16 @@ def _validate_get_args(
         ),
         (has_p and has_r, "-p/--project and -r/--repo cannot be combined."),
     )
-    for invalid, message in post_rules:
-        if invalid:
-            parser.error(message)
+
+
+def _validate_get_args(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> None:
+    """Validate ``mip get`` option combinations against the 7x7 matrix."""
+    _check_rules(parser, _get_pre_rules(args))
+    if args.sprint is not None:
+        args.issues = True  # -s implies -I
+    _check_rules(parser, _get_post_rules(args))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -147,7 +165,12 @@ def build_parser() -> argparse.ArgumentParser:
         "config", help="Read-only environment and schema verification."
     )
     config_parser.add_argument(
-        "-p", "--project", type=int, metavar="NUM", help="Target project number."
+        "-p",
+        "--project",
+        type=int,
+        required=True,
+        metavar="NUM",
+        help="Target project number.",
     )
 
     return parser
@@ -162,6 +185,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         config_path = Path(args.config) if args.config else DEFAULT_RUNTIME_CONFIG
+        if args.command == "config":
+            return run_config(project_number=args.project, config_path=config_path)
+
         cfg = load_runtime_config(config_path)
         emit_success(
             command=args.command,

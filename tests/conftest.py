@@ -3,22 +3,35 @@
 Root pytest configuration and shared fixtures for the p-mip test suite.
 
 Operational Role:
-    Provides universal, filesystem-isolated fixtures (synthetic TOML payload
-    writers, valid runtime and schema config files, minimal schema variants,
-    environment variable isolation, and mock CLI argument factories) so every
-    test module in tests/ can run deterministically inside tmp_path without
-    touching live repository configs or shell state.
+ Provides universal, filesystem-isolated fixtures (synthetic TOML payload
+ writers, valid runtime and schema config files, minimal schema variants,
+ environment variable isolation, mock CLI argument factories, read-only guard
+ constants, and a shared offline ``gh`` subprocess runner factory backed by
+ JSON payloads in ``tests/fixtures/``) so every test module in tests/ can run
+ deterministically without touching live repository configs or shell state.
 """
 
 from __future__ import annotations
 
+import json
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-__version__ = "1.0.0+build.2"
+__version__ = "1.0.0+build.4"
+
+# ------------------------------------------------------------------------------
+# Read-only guard constants
+# ------------------------------------------------------------------------------
+
+FIXTURES_DIR = Path(__file__).parent / "fixtures"
+
+MUTATING_GH_TOKENS = frozenset(
+    {"create", "edit", "delete", "add", "remove", "close", "reopen"}
+)
 
 # ------------------------------------------------------------------------------
 # Synthetic TOML payloads
@@ -116,6 +129,34 @@ bug = { color = "D73A4A", required = true, description = "Something isn't workin
 
 
 # ------------------------------------------------------------------------------
+# Shared helpers
+# ------------------------------------------------------------------------------
+
+
+def load_json_fixture(filename: str) -> dict[str, Any]:
+    """Load a canned JSON fixture from ``tests/fixtures/`` as a fresh dict."""
+    raw = (FIXTURES_DIR / filename).read_text(encoding="utf-8")
+    data: dict[str, Any] = json.loads(raw)
+    data.pop("_path", None)
+    return data
+
+
+def _make_completed_process(
+    args: list[str],
+    stdout: str = "",
+    stderr: str = "",
+    returncode: int = 0,
+) -> subprocess.CompletedProcess[str]:
+    """Build a synthetic CompletedProcess result for mocked gh calls."""
+    return subprocess.CompletedProcess(
+        args=args,
+        returncode=returncode,
+        stdout=stdout,
+        stderr=stderr,
+    )
+
+
+# ------------------------------------------------------------------------------
 # Shared pytest fixtures
 # ------------------------------------------------------------------------------
 
@@ -180,5 +221,102 @@ def mock_cli_args() -> Callable[..., dict[str, Any]]:
             "config": config,
             "schema": schema,
         }
+
+    return _factory
+
+
+@pytest.fixture
+def make_gh_runner() -> Callable[..., Callable[..., subprocess.CompletedProcess[str]]]:
+    """Return a factory creating deterministic offline subprocess.run stubs for gh."""
+
+    def _factory(
+        *,
+        auth_scopes: str = "project, repo",
+        auth_returncode: int = 0,
+        owner_login_type: str = "user",
+        project_payload: dict[str, Any] | None = None,
+        fields_payload: dict[str, Any] | None = None,
+        items_payload: dict[str, Any] | None = None,
+        labels_by_repo: dict[str, list[str]] | None = None,
+        recorded_cmds: list[list[str]] | None = None,
+    ) -> Callable[..., subprocess.CompletedProcess[str]]:
+        active_project = (
+            load_json_fixture("project_view.json")
+            if project_payload is None
+            else project_payload
+        )
+        active_fields = (
+            load_json_fixture("project_fields.json")
+            if fields_payload is None
+            else fields_payload
+        )
+        active_items = (
+            load_json_fixture("project_items.json")
+            if items_payload is None
+            else items_payload
+        )
+        active_labels = (
+            {
+                "glnnlhmn/p-mip": ["blocked", "bug", "documentation", "enhancement"],
+                "glnnlhmn/crisp-ci": ["blocked", "bug", "documentation", "enhancement"],
+            }
+            if labels_by_repo is None
+            else labels_by_repo
+        )
+
+        def _runner(
+            cmd: list[str],
+            **_kwargs: Any,
+        ) -> subprocess.CompletedProcess[str]:
+            if recorded_cmds is not None:
+                recorded_cmds.append(list(cmd))
+
+            if cmd[:2] == ["gh", "--version"]:
+                return _make_completed_process(cmd, stdout="gh version 2.60.0\n")
+
+            if cmd[:3] == ["gh", "auth", "status"]:
+                if auth_returncode != 0:
+                    return _make_completed_process(
+                        cmd,
+                        stderr="You are not logged into any GitHub hosts.",
+                        returncode=1,
+                    )
+                return _make_completed_process(
+                    cmd,
+                    stdout=(
+                        f"Logged in to github.com as glnnlhmn\n"
+                        f"Token scopes: {auth_scopes}\n"
+                    ),
+                )
+
+            if cmd[:2] == ["gh", "api"] and any("users/" in part for part in cmd):
+                api_type = "Organization" if owner_login_type == "org" else "User"
+                return _make_completed_process(
+                    cmd, stdout=json.dumps({"login": "glnnlhmn", "type": api_type})
+                )
+
+            if cmd[:3] == ["gh", "project", "view"]:
+                return _make_completed_process(cmd, stdout=json.dumps(active_project))
+
+            if cmd[:3] == ["gh", "project", "field-list"]:
+                return _make_completed_process(cmd, stdout=json.dumps(active_fields))
+
+            if cmd[:3] == ["gh", "project", "item-list"]:
+                return _make_completed_process(cmd, stdout=json.dumps(active_items))
+
+            if cmd[:3] == ["gh", "label", "list"]:
+                repo = ""
+                if "--repo" in cmd:
+                    repo = cmd[cmd.index("--repo") + 1]
+                names = active_labels.get(repo, [])
+                return _make_completed_process(
+                    cmd, stdout=json.dumps([{"name": name} for name in names])
+                )
+
+            return _make_completed_process(
+                cmd, stderr=f"Unexpected gh command in stub: {cmd}", returncode=1
+            )
+
+        return _runner
 
     return _factory
