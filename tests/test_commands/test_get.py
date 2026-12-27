@@ -1,4 +1,4 @@
-"""Path: tests/test_get.py
+"""Path: tests/test_commands/test_get.py
 
 Offline unit, regression, and integrity tests for ``p_mip.commands.get``.
 
