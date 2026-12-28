@@ -11,7 +11,7 @@ pre_push = ["branch_guard", "pytest_cov", "radon_cc"]
 [quality]
 lint_paths = ["src/", "tests/"]
 smoke_marker = "smoke"
-cov_modules = ["p_mip.config", "p_mip.commands.config", "p_mip.commands.get", "p_mip.commands.branches"]
+cov_modules = ["p_mip.config", "p_mip.cli", "p_mip.commands.config", "p_mip.commands.get", "p_mip.commands.branches"]
 cov_fail_under = 95
 radon_paths = ["src/p_mip"]
 radon_max_grade = "C"
