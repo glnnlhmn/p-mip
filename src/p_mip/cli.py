@@ -11,10 +11,14 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from p_mip import __version__
+from p_mip.commands.branches import run_branches
 from p_mip.commands.config import run_config
-from p_mip.config import DEFAULT_RUNTIME_CONFIG, load_runtime_config
+from p_mip.commands.get import run_get
+from p_mip.config import DEFAULT_RUNTIME_CONFIG
 from p_mip.errors import PMipError
-from p_mip.output import emit_error, emit_success
+from p_mip.output import emit_error
+
+__file_version__ = "1.0.0+build.2"
 
 _REPO_RE = re.compile(r"^[^/\s]+/[^/\s]+$")
 
@@ -92,13 +96,36 @@ def _get_post_rules(args: argparse.Namespace) -> tuple[tuple[bool, str], ...]:
 
 
 def _validate_get_args(
-    parser: argparse.ArgumentParser, args: argparse.Namespace
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
 ) -> None:
     """Validate ``mip get`` option combinations against the 7x7 matrix."""
     _check_rules(parser, _get_pre_rules(args))
     if args.sprint is not None:
         args.issues = True  # -s implies -I
     _check_rules(parser, _get_post_rules(args))
+
+
+def _dispatch_command(args: argparse.Namespace, config_path: Path) -> int:
+    """Route parsed subcommand arguments to the matching command handler."""
+    if args.command == "config":
+        return run_config(project_number=args.project, config_path=config_path)
+    if args.command == "branches":
+        return run_branches(
+            project_number=args.project,
+            repo=args.repo,
+            config_path=config_path,
+        )
+    return run_get(
+        project_number=args.project,
+        list_projects=args.projects,
+        issue_number=args.issue,
+        list_issues=args.issues,
+        sprint=args.sprint,
+        repo=args.repo,
+        details=args.details,
+        config_path=config_path,
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -185,20 +212,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         config_path = Path(args.config) if args.config else DEFAULT_RUNTIME_CONFIG
-        if args.command == "config":
-            return run_config(project_number=args.project, config_path=config_path)
-
-        cfg = load_runtime_config(config_path)
-        emit_success(
-            command=args.command,
-            owner=cfg.name,
-            owner_type=cfg.type,
-            args={
-                k: v for k, v in vars(args).items() if k not in {"command", "config"}
-            },
-            data={"status": "not_implemented_yet"},
-        )
-        return 0
+        return _dispatch_command(args, config_path)
     except PMipError as exc:
         emit_error(command=args.command, error=exc)
         return exc.exit_code

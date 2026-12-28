@@ -64,3 +64,6 @@ exclude_also = [
     "raise NotImplementedError",
     "@(abc\\.)?abstractmethod",
 ]
+
+[tool.mypy]
+mypy_path = "src"
