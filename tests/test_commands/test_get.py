@@ -3,13 +3,14 @@
 Offline unit, regression, and integrity tests for ``p_mip.commands.get``.
 
 Operational Role:
- Verifies the read-only ``mip get`` command handlers across project listing
- (``-P``), single-project inspection (``-p``), project and repo issue queries
- (``-I``, ``-r``), numeric sprint filtering and summaries (``-s``), single-issue
- lookup (``-i``), and expanded detail output (``-d``). Uses shared fixtures and
- helpers from ``tests/conftest.py`` to enforce open-only CSV stdout for ``-P``,
- strict JSON envelopes for all other modes, defensive flag/bounds/payload-shape
- and error mapping, and zero stray file creation.
+    Verifies the read-only ``mip get`` command handlers across project listing
+    (``-P``), single-project inspection (``-p``), project and repo issue queries
+    (``-I``, ``-r``), numeric sprint filtering and summaries (``-s``), single-issue
+    lookup (``-i``), and expanded detail output (``-d``). Uses shared fixtures and
+    helpers from ``tests/conftest.py`` to enforce open-only CSV stdout for ``-P``,
+    open-only filtering for ``-p -I``, open+closed reporting for ``-p -s``,
+    real repo state hydration (Issues #21/#22), defensive flag/bounds/payload-shape
+    error mapping, and zero stray file creation.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from p_mip.config import ConfigError, OwnerConfig
 from p_mip.errors import GhApiError, GhInvalidJsonError, GhNotFoundError
 from tests.conftest import parse_json_stream
 
-__version__ = "1.0.0+build.8"
+__version__ = "1.0.0+build.10"
 
 # ------------------------------------------------------------------------------
 # Module-Level Parameter Sets (Guard Cases)
@@ -58,21 +59,38 @@ GH_ERROR_CASES = [
 ]
 
 ISSUE4_P_CONFLICT_CASES = [
-    pytest.param({"list_issues": True}, id="TC-41_P_with_I"),
-    pytest.param({"sprint": 1}, id="TC-41_P_with_s"),
-    pytest.param({"issue_number": 4}, id="TC-41_P_with_i"),
-    pytest.param({"repo": "glnnlhmn/p-mip"}, id="TC-41_P_with_r"),
+    pytest.param({"list_issues": True}, id="TC-35_P_with_I"),
+    pytest.param({"sprint": 1}, id="TC-35_P_with_s"),
+    pytest.param({"issue_number": 4}, id="TC-35_P_with_i"),
+    pytest.param({"repo": "glnnlhmn/p-mip"}, id="TC-35_P_with_r"),
 ]
 
 ISSUE4_NON_POSITIVE_CASES = [
-    pytest.param({"project_number": 5, "sprint": 0}, id="TC-44_sprint_zero"),
-    pytest.param({"project_number": 5, "sprint": -1}, id="TC-44_sprint_negative"),
-    pytest.param({"repo": "glnnlhmn/p-mip", "issue_number": 0}, id="TC-44_issue_zero"),
+    pytest.param({"project_number": 5, "sprint": 0}, id="TC-38_sprint_zero"),
+    pytest.param({"project_number": 5, "sprint": -1}, id="TC-38_sprint_negative"),
+    pytest.param({"repo": "glnnlhmn/p-mip", "issue_number": 0}, id="TC-38_issue_zero"),
     pytest.param(
         {"repo": "glnnlhmn/p-mip", "issue_number": -2},
-        id="TC-44_issue_negative",
+        id="TC-38_issue_negative",
     ),
 ]
+
+
+def _make_item_list_gh_stub(
+    items: list[dict[str, Any]],
+    repo_states: dict[str, list[dict[str, Any]]] | None = None,
+) -> Any:
+    """Build a fake ``run_gh_json`` handler for item-list and issue state calls."""
+
+    def _fake_gh(args: list[str]) -> Any:
+        if args[:2] == ["project", "item-list"]:
+            return {"items": items}
+        if args[:2] == ["issue", "list"]:
+            repo = args[args.index("--repo") + 1]
+            return (repo_states or {}).get(repo, [])
+        raise AssertionError(f"Unexpected call: {args}")
+
+    return _fake_gh
 
 
 # ------------------------------------------------------------------------------
@@ -133,18 +151,18 @@ def test_list_projects_outputs_open_csv_lines(
 
 @pytest.mark.smoke
 @pytest.mark.unit
-def test_project_issues_returns_open_and_closed_sorted_by_repo(
+def test_get_project_issues_open_only(
     monkeypatch: pytest.MonkeyPatch,
     sample_owner: OwnerConfig,
     sample_multi_repo_project_items: list[dict[str, Any]],
 ) -> None:
-    """Verify TC-31: -p 5 -I returns open and closed issues sorted by repo."""
+    """Verify TC-04: -p 5 -I returns open issues only, sorted by repo."""
     # Arrange
     monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
     monkeypatch.setattr(
         cmd_get,
         "run_gh_json",
-        lambda _args: {"items": sample_multi_repo_project_items},
+        _make_item_list_gh_stub(sample_multi_repo_project_items),
     )
     out = io.StringIO()
 
@@ -159,16 +177,11 @@ def test_project_issues_returns_open_and_closed_sorted_by_repo(
     # Assert
     assert code == 0
     issues = parse_json_stream(out)["data"]["issues"]
-    assert len(issues) == 3
-    assert [i["repo"] for i in issues] == [
-        "glnnlhmn/crisp-ci",
-        "glnnlhmn/p-mip",
-        "glnnlhmn/p-mip",
-    ]
-    assert issues[0]["state"] == "closed"
-    assert issues[0]["status"] == "Done"
-    assert issues[1]["state"] == "open"
-    assert issues[1]["status"] == "Todo"
+    assert all(issue["state"] == "open" for issue in issues)
+    assert [issue["repo"] for issue in issues] == sorted(
+        issue["repo"] for issue in issues
+    )
+    assert "glnnlhmn/crisp-ci" not in [issue["repo"] for issue in issues]
     assert "body" not in issues[0]
     assert "comments" not in issues[0]
 
@@ -285,7 +298,7 @@ def test_repo_issues_returns_open_only(
     monkeypatch: pytest.MonkeyPatch,
     sample_owner: OwnerConfig,
 ) -> None:
-    """Verify TC-32: -r <owner/repo> -I queries --state open and returns open issues."""
+    """Verify -r <owner/repo> -I queries --state open and returns open issues."""
     # Arrange
     seen_args: list[list[str]] = []
     monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
@@ -380,13 +393,13 @@ def test_sprint_summary_counts_open_closed_todo_blocked(
     sample_owner: OwnerConfig,
     sample_multi_repo_project_items: list[dict[str, Any]],
 ) -> None:
-    """Verify TC-33: -p 5 -s 1 returns summary counts scoped to numeric Sprint 1."""
+    """Verify -p 5 -s 1 returns summary counts scoped to numeric Sprint 1."""
     # Arrange
     monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
     monkeypatch.setattr(
         cmd_get,
         "run_gh_json",
-        lambda _args: {"items": sample_multi_repo_project_items},
+        _make_item_list_gh_stub(sample_multi_repo_project_items),
     )
     out = io.StringIO()
 
@@ -417,13 +430,13 @@ def test_sprint_with_issues_filters_list_and_summary(
     sample_owner: OwnerConfig,
     sample_multi_repo_project_items: list[dict[str, Any]],
 ) -> None:
-    """Verify TC-34: -p 5 -s 1 -I filters both summary and issues to Sprint 1."""
+    """Verify -p 5 -s 1 -I returns both open and closed issues scoped to Sprint 1."""
     # Arrange
     monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
     monkeypatch.setattr(
         cmd_get,
         "run_gh_json",
-        lambda _args: {"items": sample_multi_repo_project_items},
+        _make_item_list_gh_stub(sample_multi_repo_project_items),
     )
     out = io.StringIO()
 
@@ -445,6 +458,7 @@ def test_sprint_with_issues_filters_list_and_summary(
         "blocked": 1,
     }
     assert len(data["issues"]) == 2
+    assert {issue["state"] for issue in data["issues"]} == {"open", "closed"}
     assert all(issue["sprint"] == 1 for issue in data["issues"])
 
 
@@ -453,7 +467,7 @@ def test_single_issue_base_returns_core_fields(
     monkeypatch: pytest.MonkeyPatch,
     sample_owner: OwnerConfig,
 ) -> None:
-    """Verify TC-35: -r glnnlhmn/p-mip -i 4 returns core issue fields."""
+    """Verify -r glnnlhmn/p-mip -i 4 returns core issue fields."""
     # Arrange
     monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
     monkeypatch.setattr(
@@ -491,7 +505,7 @@ def test_single_issue_with_details_includes_body_and_comments(
     monkeypatch: pytest.MonkeyPatch,
     sample_owner: OwnerConfig,
 ) -> None:
-    """Verify TC-36: -r -i 4 -d expands labels, assignees, milestone, body, comments."""
+    """Verify -r -i 4 -d expands labels, assignees, milestone, body, comments."""
     # Arrange
     monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
     monkeypatch.setattr(
@@ -535,13 +549,13 @@ def test_project_issues_with_details_includes_extra_fields(
     sample_owner: OwnerConfig,
     sample_multi_repo_project_items: list[dict[str, Any]],
 ) -> None:
-    """Verify TC-37: -p 5 -I -d expands labels, assignees, milestone, body, comments."""
+    """Verify -p 5 -I -d expands labels, assignees, milestone, body, comments."""
     # Arrange
     monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
     monkeypatch.setattr(
         cmd_get,
         "run_gh_json",
-        lambda _args: {"items": sample_multi_repo_project_items},
+        _make_item_list_gh_stub(sample_multi_repo_project_items),
     )
     out = io.StringIO()
 
@@ -569,7 +583,7 @@ def test_project_issues_with_details_includes_extra_fields(
 # ------------------------------------------------------------------------------
 # GROUP 3: Edge Cases & Boundary Conditions
 # Note: Only closed projects, missing readme/items, Unicode text, empty sprint
-# filter, draft items without repo, and empty repo issue list.
+# filter, draft items without repo, empty repo issue list, and state hydration.
 # ------------------------------------------------------------------------------
 
 
@@ -578,7 +592,7 @@ def test_list_projects_empty_when_only_closed(
     monkeypatch: pytest.MonkeyPatch,
     sample_owner: OwnerConfig,
 ) -> None:
-    """Verify TC-13: -P prints nothing when owner has only closed projects."""
+    """Verify -P prints nothing when owner has only closed projects."""
     # Arrange
     monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
     monkeypatch.setattr(
@@ -601,7 +615,7 @@ def test_single_project_details_empty_readme_and_zero_items(
     monkeypatch: pytest.MonkeyPatch,
     sample_owner: OwnerConfig,
 ) -> None:
-    """Verify TC-15: -p <NUM> -d handles missing readme and zero items cleanly."""
+    """Verify -p <NUM> -d handles missing readme and zero items cleanly."""
     # Arrange
     monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
     monkeypatch.setattr(
@@ -639,7 +653,7 @@ def test_list_projects_unicode_title_and_description(
     monkeypatch: pytest.MonkeyPatch,
     sample_owner: OwnerConfig,
 ) -> None:
-    """Verify TC-17: -P preserves Unicode characters in CSV output."""
+    """Verify -P preserves Unicode characters in CSV output."""
     # Arrange
     monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
     monkeypatch.setattr(
@@ -672,13 +686,13 @@ def test_sprint_with_no_matching_items_returns_zero_counts(
     sample_owner: OwnerConfig,
     sample_multi_repo_project_items: list[dict[str, Any]],
 ) -> None:
-    """Verify TC-38: -p 5 -s 99 -I returns empty issues and zeroed summary counts."""
+    """Verify -p 5 -s 99 -I returns empty issues and zeroed summary counts."""
     # Arrange
     monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
     monkeypatch.setattr(
         cmd_get,
         "run_gh_json",
-        lambda _args: {"items": sample_multi_repo_project_items},
+        _make_item_list_gh_stub(sample_multi_repo_project_items),
     )
     out = io.StringIO()
 
@@ -703,14 +717,14 @@ def test_project_issues_skips_draft_items_without_repo(
     sample_owner: OwnerConfig,
     sample_multi_repo_project_items: list[dict[str, Any]],
 ) -> None:
-    """Verify TC-39: -p 5 -I skips draft items lacking repository without crashing."""
+    """Verify -p 5 -I skips draft items lacking repository without crashing."""
     # Arrange
     items = [
         {"status": "Todo", "sprint": 1, "content": {"title": "Draft only"}},
         *sample_multi_repo_project_items,
     ]
     monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
-    monkeypatch.setattr(cmd_get, "run_gh_json", lambda _args: {"items": items})
+    monkeypatch.setattr(cmd_get, "run_gh_json", _make_item_list_gh_stub(items))
     out = io.StringIO()
 
     # Act
@@ -719,8 +733,8 @@ def test_project_issues_skips_draft_items_without_repo(
     # Assert
     assert code == 0
     issues = parse_json_stream(out)["data"]["issues"]
-    assert len(issues) == 3
-    assert issues[0]["repo"] == "glnnlhmn/crisp-ci"
+    assert all(issue["repo"] for issue in issues)
+    assert all(issue["state"] == "open" for issue in issues)
 
 
 @pytest.mark.regression
@@ -728,7 +742,7 @@ def test_repo_issues_empty_list(
     monkeypatch: pytest.MonkeyPatch,
     sample_owner: OwnerConfig,
 ) -> None:
-    """Verify TC-40: -r glnnlhmn/p-mip -I returns empty issues list cleanly."""
+    """Verify -r glnnlhmn/p-mip -I returns empty issues list cleanly."""
     # Arrange
     monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
     monkeypatch.setattr(cmd_get, "run_gh_json", lambda _args: [])
@@ -740,6 +754,210 @@ def test_repo_issues_empty_list(
     # Assert
     assert code == 0
     assert parse_json_stream(out)["data"]["issues"] == []
+
+
+@pytest.mark.regression
+def test_project_item_state_hydrated_from_repo_issue_list(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_owner: OwnerConfig,
+) -> None:
+    """Verify TC-41 (Issue #21): live item-list without state hydrates from repo."""
+    # Arrange
+    items = [
+        {
+            "id": "PVTI_21",
+            "status": "Todo",
+            "sprint": 2,
+            "content": {
+                "number": 21,
+                "repository": "glnnlhmn/p-mip",
+                "title": "Empty state",
+                "type": "Issue",
+            },
+        },
+        {
+            "id": "PVTI_20",
+            "status": "Done",
+            "sprint": 2,
+            "content": {
+                "number": 20,
+                "repository": "glnnlhmn/p-mip",
+                "title": "UTF-8 fix",
+                "type": "Issue",
+            },
+        },
+    ]
+    repo_states = {
+        "glnnlhmn/p-mip": [
+            {"number": 21, "state": "OPEN"},
+            {"number": 20, "state": "CLOSED"},
+        ]
+    }
+    monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
+    monkeypatch.setattr(
+        cmd_get,
+        "run_gh_json",
+        _make_item_list_gh_stub(items, repo_states),
+    )
+    out = io.StringIO()
+
+    # Act
+    code = cmd_get.run_get(project_number=5, sprint=2, list_issues=True, stream=out)
+
+    # Assert
+    assert code == 0
+    issues = parse_json_stream(out)["data"]["issues"]
+    states = {issue["number"]: issue["state"] for issue in issues}
+    assert states == {20: "closed", 21: "open"}
+    assert cmd_get._item_state({"content": {}}, {}) == ""
+
+
+@pytest.mark.regression
+def test_project_and_sprint_summary_counts_nonzero_from_repo_state(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_owner: OwnerConfig,
+    sample_project_view: dict[str, Any],
+    sample_project_fields_list: list[dict[str, Any]],
+) -> None:
+    """Verify TC-42 (Issue #22): -p -d and -p -s report non-zero open/closed counts."""
+    # Arrange
+    items = [
+        {
+            "id": "PVTI_1",
+            "status": "Todo",
+            "sprint": 2,
+            "labels": ["blocked"],
+            "content": {"number": 21, "repository": "glnnlhmn/p-mip", "type": "Issue"},
+        },
+        {
+            "id": "PVTI_2",
+            "status": "Done",
+            "sprint": 2,
+            "labels": [],
+            "content": {"number": 20, "repository": "glnnlhmn/p-mip", "type": "Issue"},
+        },
+    ]
+    repo_states = {
+        "glnnlhmn/p-mip": [
+            {"number": 21, "state": "OPEN"},
+            {"number": 20, "state": "CLOSED"},
+        ]
+    }
+    monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
+
+    def _fake_gh(args: list[str]) -> Any:
+        if args[1] == "view":
+            return sample_project_view
+        if args[1] == "field-list":
+            return {"fields": sample_project_fields_list}
+        return _make_item_list_gh_stub(items, repo_states)(args)
+
+    monkeypatch.setattr(cmd_get, "run_gh_json", _fake_gh)
+    out_proj = io.StringIO()
+    out_sprint = io.StringIO()
+
+    # Act
+    code_proj = cmd_get.run_get(project_number=5, details=True, stream=out_proj)
+    code_sprint = cmd_get.run_get(
+        project_number=5,
+        sprint=2,
+        list_issues=True,
+        stream=out_sprint,
+    )
+
+    # Assert
+    assert code_proj == 0
+    assert code_sprint == 0
+    assert parse_json_stream(out_proj)["data"]["summary"] == {
+        "open": 1,
+        "closed": 1,
+        "todo": 1,
+        "backlog": 0,
+        "blocked": 1,
+    }
+    assert parse_json_stream(out_sprint)["data"]["summary"] == {
+        "open": 1,
+        "closed": 1,
+        "todo": 1,
+        "blocked": 1,
+    }
+
+
+@pytest.mark.regression
+def test_project_item_status_done_with_open_repo_state(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_owner: OwnerConfig,
+) -> None:
+    """Verify TC-43: board status 'Done' stays distinct from repo state 'open'."""
+    # Arrange
+    items = [
+        {
+            "id": "PVTI_6",
+            "status": "Done",
+            "sprint": 2,
+            "content": {"number": 6, "repository": "glnnlhmn/p-mip", "type": "Issue"},
+        }
+    ]
+    repo_states = {"glnnlhmn/p-mip": [{"number": 6, "state": "OPEN"}]}
+    monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
+    monkeypatch.setattr(
+        cmd_get,
+        "run_gh_json",
+        _make_item_list_gh_stub(items, repo_states),
+    )
+    out = io.StringIO()
+
+    # Act
+    code = cmd_get.run_get(project_number=5, sprint=2, list_issues=True, stream=out)
+
+    # Assert
+    assert code == 0
+    data = parse_json_stream(out)["data"]
+    assert data["issues"][0]["status"] == "Done"
+    assert data["issues"][0]["state"] == "open"
+    assert data["summary"]["open"] == 1
+    assert data["summary"]["closed"] == 0
+
+
+@pytest.mark.regression
+def test_project_state_hydration_fetches_once_per_repo_skips_drafts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify TC-44: fetches gh issue list once per unique repo and skips drafts."""
+    # Arrange
+    seen_repos: list[str] = []
+    items = [
+        {"id": "1", "content": {"number": 1, "repository": "owner/repo-a"}},
+        {"id": "2", "content": {"number": 2, "repository": "owner/repo-a"}},
+        {"id": "3", "content": {"number": 3, "repository": "owner/repo-b"}},
+        {"id": "4", "content": {"title": "Draft item"}},
+        {"id": "5", "content": {"number": True, "repository": "owner/repo-a"}},
+    ]
+
+    def _fake_gh(args: list[str]) -> Any:
+        repo = args[args.index("--repo") + 1]
+        seen_repos.append(repo)
+        if repo == "owner/repo-a":
+            return [
+                {"number": 1, "state": "OPEN"},
+                {"number": 2, "state": "CLOSED"},
+                {"number": "bad", "state": "OPEN"},
+                "not-a-dict",
+            ]
+        return [{"number": 3, "state": "OPEN"}]
+
+    monkeypatch.setattr(cmd_get, "run_gh_json", _fake_gh)
+
+    # Act
+    state_map = cmd_get._build_state_map(items)
+
+    # Assert
+    assert seen_repos == ["owner/repo-a", "owner/repo-b"]
+    assert state_map == {
+        ("owner/repo-a", 1): "open",
+        ("owner/repo-a", 2): "closed",
+        ("owner/repo-b", 3): "open",
+    }
 
 
 # ------------------------------------------------------------------------------
@@ -780,7 +998,7 @@ def test_invalid_flag_combinations_emit_error_envelope(
 def test_config_error_maps_to_stderr_envelope(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify TC-26: ConfigError during runtime config load emits CONFIG_INVALID."""
+    """Verify ConfigError during runtime config load emits CONFIG_INVALID."""
 
     # Arrange
     def _bad_cfg(_path: Path) -> OwnerConfig:
@@ -827,10 +1045,10 @@ def test_gh_errors_map_to_stderr_envelope(
 @pytest.mark.parametrize(
     ("list_projects", "project_number", "details", "bad_subcmd"),
     [
-        pytest.param(True, None, False, "list", id="TC-27_bad_project_list_shape"),
-        pytest.param(False, 5, False, "view", id="TC-28_bad_project_view_shape"),
-        pytest.param(False, 5, False, "field-list", id="TC-29_bad_field_list_shape"),
-        pytest.param(False, 5, True, "item-list", id="TC-30_bad_item_list_shape"),
+        pytest.param(True, None, False, "list", id="bad_project_list_shape"),
+        pytest.param(False, 5, False, "view", id="bad_project_view_shape"),
+        pytest.param(False, 5, False, "field-list", id="bad_field_list_shape"),
+        pytest.param(False, 5, True, "item-list", id="bad_item_list_shape"),
     ],
 )
 def test_unexpected_gh_payload_shapes_emit_invalid_json(
@@ -843,7 +1061,7 @@ def test_unexpected_gh_payload_shapes_emit_invalid_json(
     details: bool,
     bad_subcmd: str,
 ) -> None:
-    """Verify TC-27..TC-30: malformed gh JSON shapes raise GH_INVALID_JSON envelopes."""
+    """Verify malformed gh JSON shapes raise GH_INVALID_JSON envelopes."""
     # Arrange
     monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
 
@@ -873,9 +1091,42 @@ def test_unexpected_gh_payload_shapes_emit_invalid_json(
 
 
 @pytest.mark.regression
+def test_unexpected_issue_state_list_shape_emits_invalid_json(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_owner: OwnerConfig,
+) -> None:
+    """Verify TC-45: non-list JSON from gh issue list --state all raises GH_INVALID_JSON."""
+    # Arrange
+    items = [
+        {
+            "id": "PVTI_1",
+            "status": "Todo",
+            "sprint": 2,
+            "content": {"number": 21, "repository": "glnnlhmn/p-mip", "type": "Issue"},
+        }
+    ]
+    monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
+
+    def _fake_gh(args: list[str]) -> Any:
+        if args[:2] == ["project", "item-list"]:
+            return {"items": items}
+        return {"not": "a-list"}
+
+    monkeypatch.setattr(cmd_get, "run_gh_json", _fake_gh)
+    err = io.StringIO()
+
+    # Act
+    code = cmd_get.run_get(project_number=5, sprint=2, list_issues=True, err_stream=err)
+
+    # Assert
+    assert code == 1
+    assert parse_json_stream(err)["error"]["code"] == "GH_INVALID_JSON"
+
+
+@pytest.mark.regression
 @pytest.mark.parametrize("extra_kwargs", ISSUE4_P_CONFLICT_CASES)
 def test_list_projects_rejects_issue4_flags(extra_kwargs: dict[str, Any]) -> None:
-    """Verify TC-41: -P combined with -I, -s, -i, or -r emits CONFIG_INVALID."""
+    """Verify -P combined with -I, -s, -i, or -r emits CONFIG_INVALID."""
     # Arrange
     err = io.StringIO()
 
@@ -889,7 +1140,7 @@ def test_list_projects_rejects_issue4_flags(extra_kwargs: dict[str, Any]) -> Non
 
 @pytest.mark.regression
 def test_issue_number_requires_repo_flag() -> None:
-    """Verify TC-42: -i 4 without -r emits CONFIG_INVALID."""
+    """Verify -i 4 without -r emits CONFIG_INVALID."""
     # Arrange
     err = io.StringIO()
 
@@ -903,7 +1154,7 @@ def test_issue_number_requires_repo_flag() -> None:
 
 @pytest.mark.regression
 def test_sprint_requires_project_flag() -> None:
-    """Verify TC-43: -s 1 without -p emits CONFIG_INVALID."""
+    """Verify -s 1 without -p emits CONFIG_INVALID."""
     # Arrange
     err = io.StringIO()
 
@@ -920,7 +1171,7 @@ def test_sprint_requires_project_flag() -> None:
 def test_non_positive_sprint_or_issue_number_rejected(
     kwargs: dict[str, Any],
 ) -> None:
-    """Verify TC-44: non-positive -s or -i values emit CONFIG_INVALID."""
+    """Verify non-positive -s or -i values emit CONFIG_INVALID."""
     # Arrange
     err = io.StringIO()
 
@@ -934,7 +1185,7 @@ def test_non_positive_sprint_or_issue_number_rejected(
 
 @pytest.mark.regression
 def test_repo_and_project_mutually_exclusive() -> None:
-    """Verify TC-45: -p combined with -r emits CONFIG_INVALID."""
+    """Verify -p combined with -r emits CONFIG_INVALID."""
     # Arrange
     err = io.StringIO()
 
@@ -958,12 +1209,12 @@ def test_repo_and_project_mutually_exclusive() -> None:
         pytest.param(
             {"repo": "glnnlhmn/p-mip", "list_issues": True},
             {"not": "a-list"},
-            id="TC-46_bad_repo_issue_list_shape",
+            id="bad_repo_issue_list_shape",
         ),
         pytest.param(
             {"repo": "glnnlhmn/p-mip", "issue_number": 4},
             ["not-a-dict"],
-            id="TC-46_bad_single_issue_shape",
+            id="bad_single_issue_shape",
         ),
     ],
 )
@@ -973,7 +1224,7 @@ def test_unexpected_repo_or_issue_gh_payload_emits_invalid_json(
     kwargs: dict[str, Any],
     bad_payload: Any,
 ) -> None:
-    """Verify TC-46: malformed gh issue list/view payloads raise GH_INVALID_JSON."""
+    """Verify malformed gh issue list/view payloads raise GH_INVALID_JSON."""
     # Arrange
     monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
     monkeypatch.setattr(cmd_get, "run_gh_json", lambda _args: bad_payload)
@@ -999,7 +1250,7 @@ def test_stdout_only_creates_no_files(
     sample_owner: OwnerConfig,
     tmp_path: Path,
 ) -> None:
-    """Verify TC-25: -P writes strictly to stdout without creating stray files."""
+    """Verify -P writes strictly to stdout without creating stray files."""
     # Arrange
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)

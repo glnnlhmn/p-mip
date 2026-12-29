@@ -3,18 +3,19 @@
 Read-only GitHub Projects v2 and issue inspection for ``mip get``.
 
 Operational Role:
- Executes strictly non-mutating ``gh`` CLI queries across projects, sprints,
- repositories, and individual issues:
- - ``mip get -P`` prints open projects as comma-separated lines to stdout
-   (``number, title, description``) with no JSON envelope or file output.
- - ``mip get -p <NUM> [-d]`` emits project metadata, custom fields, and
-   (with ``-d``) ``readme`` plus summary counts.
- - ``mip get -p <NUM> -I [-d]`` returns open and closed project issues sorted
-   by repository, with ``state`` distinct from board ``Status``.
- - ``mip get -p <NUM> -s <NUM> [-I] [-d]`` computes numeric sprint summaries
-   (``open``, ``closed``, ``todo``, ``blocked``) and optionally lists issues.
- - ``mip get -r <owner/repo> -I [-d]`` lists open repository issues only.
- - ``mip get -r <owner/repo> -i <NUM> [-d]`` returns a single issue.
+    Executes strictly non-mutating ``gh`` CLI queries across projects, sprints,
+    repositories, and individual issues:
+    - ``mip get -P`` prints open projects as comma-separated lines to stdout
+      (``number, title, description``) with no JSON envelope or file output.
+    - ``mip get -p <NUM> [-d]`` emits project metadata, custom fields, and
+      (with ``-d``) ``readme`` plus summary counts.
+    - ``mip get -p <NUM> -I [-d]`` returns open project issues only, sorted by
+      repository, with ``state`` distinct from board ``Status``.
+    - ``mip get -p <NUM> -s <NUM> [-I] [-d]`` computes numeric sprint summaries
+      (``open``, ``closed``, ``todo``, ``blocked``) and optionally lists both
+      open and closed issues.
+    - ``mip get -r <owner/repo> -I [-d]`` lists open repository issues only.
+    - ``mip get -r <owner/repo> -i <NUM> [-d]`` returns a single issue.
 """
 
 from __future__ import annotations
@@ -33,9 +34,11 @@ from p_mip.errors import ConfigInvalidError, GhInvalidJsonError, PMipError
 from p_mip.gh_client import run_gh_json
 from p_mip.output import emit_error, emit_success
 
-__version__ = "1.0.0+build.5"
+__version__ = "1.0.0+build.7"
 
 __all__ = ["run_get"]
+
+StateMap = dict[tuple[str, int], str]
 
 # ------------------------------------------------------------------------------
 # Project Item Summary & Formatting Helpers
@@ -86,16 +89,45 @@ def _extract_milestone_title(raw: Any) -> str | None:
     return str(raw).strip() if isinstance(raw, str) and raw.strip() else None
 
 
-def _item_state(item: dict[str, Any], content: dict[str, Any]) -> str:
-    """Return normalized lowercase issue state from content or item fallback."""
-    return str(content.get("state") or item.get("state") or "").strip().lower()
+def _item_repo_and_number(item: dict[str, Any]) -> tuple[str, int] | None:
+    """Extract ``(repo, issue_number)`` from a project item, or None for drafts."""
+    raw_content = item.get("content")
+    if not isinstance(raw_content, dict):
+        return None
+    repo = raw_content.get("repository")
+    number = raw_content.get("number")
+    if not isinstance(repo, str) or not repo.strip():
+        return None
+    if not isinstance(number, int) or isinstance(number, bool):
+        return None
+    return repo.strip(), number
 
 
-def _tally_item(counts: dict[str, int], item: dict[str, Any]) -> None:
+def _item_state(
+    item: dict[str, Any],
+    content: dict[str, Any],
+    state_map: StateMap | None = None,
+) -> str:
+    """Return normalized lowercase issue state, falling back to repo state map."""
+    raw = content.get("state") or item.get("state")
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip().lower()
+    if state_map is not None:
+        pair = _item_repo_and_number(item)
+        if pair is not None:
+            return state_map.get(pair, "")
+    return ""
+
+
+def _tally_item(
+    counts: dict[str, int],
+    item: dict[str, Any],
+    state_map: StateMap | None = None,
+) -> None:
     """Update summary counters for a single project item dict."""
     raw_content = item.get("content")
     content = raw_content if isinstance(raw_content, dict) else {}
-    state = _item_state(item, content)
+    state = _item_state(item, content, state_map)
     if state in ("open", "closed"):
         counts[state] += 1
 
@@ -111,7 +143,10 @@ def _tally_item(counts: dict[str, int], item: dict[str, Any]) -> None:
         counts["blocked"] += 1
 
 
-def _summarize_project_items(items: list[dict[str, Any]]) -> dict[str, int]:
+def _summarize_project_items(
+    items: list[dict[str, Any]],
+    state_map: StateMap | None = None,
+) -> dict[str, int]:
     """Compute open, closed, todo, backlog, and blocked counts across items."""
     counts = {
         "open": 0,
@@ -121,11 +156,14 @@ def _summarize_project_items(items: list[dict[str, Any]]) -> dict[str, int]:
         "blocked": 0,
     }
     for item in items:
-        _tally_item(counts, item)
+        _tally_item(counts, item, state_map)
     return counts
 
 
-def _summarize_sprint_items(items: list[dict[str, Any]]) -> dict[str, int]:
+def _summarize_sprint_items(
+    items: list[dict[str, Any]],
+    state_map: StateMap | None = None,
+) -> dict[str, int]:
     """Compute open, closed, todo, and blocked counts for a sprint."""
     counts = {
         "open": 0,
@@ -134,7 +172,7 @@ def _summarize_sprint_items(items: list[dict[str, Any]]) -> dict[str, int]:
         "blocked": 0,
     }
     for item in items:
-        _tally_item(counts, item)
+        _tally_item(counts, item, state_map)
     return counts
 
 
@@ -155,6 +193,7 @@ def _normalize_project_issue(
     item: dict[str, Any],
     *,
     details: bool,
+    state_map: StateMap | None = None,
 ) -> dict[str, Any] | None:
     """Convert a project item into a normalized issue dict, or None for drafts."""
     raw_content = item.get("content")
@@ -167,13 +206,35 @@ def _normalize_project_issue(
         "repo": repo,
         "number": content.get("number"),
         "title": content.get("title") or item.get("title") or "",
-        "state": _item_state(item, content),
+        "state": _item_state(item, content, state_map),
         "status": item.get("status") or "",
         "sprint": item.get("sprint"),
     }
     if details:
         _attach_project_details(issue, item, content)
     return issue
+
+
+def _collect_project_issues(
+    scoped_items: list[dict[str, Any]],
+    *,
+    sprint: int | None,
+    details: bool,
+    state_map: StateMap,
+) -> list[dict[str, Any]]:
+    """Normalize, filter (open-only when sprint is None), and sort project issues."""
+    normalized: list[dict[str, Any]] = []
+    for item in scoped_items:
+        issue = _normalize_project_issue(item, details=details, state_map=state_map)
+        if issue is None:
+            continue
+        # TC-04: -p <NUM> -I returns open issues only.
+        # TC-33 / TC-34: -p <NUM> -s <NUM> returns both open and closed issues.
+        if sprint is None and issue["state"] != "open":
+            continue
+        normalized.append(issue)
+    normalized.sort(key=lambda entry: (entry["repo"], entry["number"] or 0))
+    return normalized
 
 
 def _normalize_repo_issue(
@@ -300,6 +361,52 @@ def _fetch_project_items(
     return [item for item in payload["items"] if isinstance(item, dict)]
 
 
+def _fetch_repo_issue_states(repo: str) -> dict[int, str]:
+    """Fetch ``{issue_number: 'open'|'closed'}`` for a repository."""
+    payload = run_gh_json(
+        [
+            "issue",
+            "list",
+            "--repo",
+            repo,
+            "--state",
+            "all",
+            "--json",
+            "number,state",
+        ]
+    )
+    if not isinstance(payload, list):
+        raise GhInvalidJsonError(
+            "Unexpected payload shape from gh issue list.",
+            details={"repo": repo},
+        )
+    states: dict[int, str] = {}
+    for entry in payload:
+        if not isinstance(entry, dict):
+            continue
+        number = entry.get("number")
+        raw_state = entry.get("state")
+        if (
+            isinstance(number, int)
+            and not isinstance(number, bool)
+            and isinstance(raw_state, str)
+        ):
+            states[number] = raw_state.strip().lower()
+    return states
+
+
+def _build_state_map(items: list[dict[str, Any]]) -> StateMap:
+    """Hydrate issue states once per unique linked repository in ``items``."""
+    repos = sorted(
+        {pair[0] for item in items if (pair := _item_repo_and_number(item)) is not None}
+    )
+    state_map: StateMap = {}
+    for repo in repos:
+        for number, state in _fetch_repo_issue_states(repo).items():
+            state_map[(repo, number)] = state
+    return state_map
+
+
 def _fetch_repo_issues(repo: str, *, details: bool) -> list[dict[str, Any]]:
     """Fetch open issues only for a single GitHub repository."""
     fields = "number,title,state,url"
@@ -388,8 +495,9 @@ def _handle_single_project(
     }
     if details:
         items = _fetch_project_items(owner, project_number)
+        state_map = _build_state_map(items)
         data["readme"] = project.get("readme") or ""
-        data["summary"] = _summarize_project_items(items)
+        data["summary"] = _summarize_project_items(items, state_map)
 
     emit_success(
         command="get",
@@ -413,10 +521,12 @@ def _handle_project_issues(
 ) -> int:
     """Emit project-scoped issues and/or numeric sprint summary counts."""
     raw_items = _fetch_project_items(owner, project_number)
-    if sprint is not None:
-        scoped_items = [item for item in raw_items if item.get("sprint") == sprint]
-    else:
-        scoped_items = raw_items
+    scoped_items = (
+        raw_items
+        if sprint is None
+        else [item for item in raw_items if item.get("sprint") == sprint]
+    )
+    state_map = _build_state_map(scoped_items)
 
     data: dict[str, Any] = {}
     args_meta: dict[str, Any] = {
@@ -427,16 +537,14 @@ def _handle_project_issues(
     if sprint is not None:
         args_meta["sprint"] = sprint
         data["sprint"] = sprint
-        data["summary"] = _summarize_sprint_items(scoped_items)
-
+        data["summary"] = _summarize_sprint_items(scoped_items, state_map)
     if list_issues:
-        normalized = [
-            issue
-            for item in scoped_items
-            if (issue := _normalize_project_issue(item, details=details)) is not None
-        ]
-        normalized.sort(key=lambda entry: (entry["repo"], entry["number"] or 0))
-        data["issues"] = normalized
+        data["issues"] = _collect_project_issues(
+            scoped_items,
+            sprint=sprint,
+            details=details,
+            state_map=state_map,
+        )
 
     emit_success(
         command="get",
@@ -503,39 +611,46 @@ def _validate_flag_conflicts(
     details: bool,
 ) -> ConfigInvalidError | None:
     """Reject incompatible or missing primary flag combinations."""
-    other_flags = (
-        project_number is not None,
-        details,
-        list_issues,
-        sprint is not None,
-        repo is not None,
-        issue_number is not None,
+    has_other_flags = any(
+        (
+            project_number is not None,
+            details,
+            list_issues,
+            sprint is not None,
+            repo is not None,
+            issue_number is not None,
+        )
     )
-    if list_projects and any(other_flags):
-        return ConfigInvalidError(
+    rules: list[tuple[bool, str, dict[str, Any]]] = [
+        (
+            list_projects and has_other_flags,
             "Flag -P cannot be combined with other selection flags.",
-            details={"list_projects": True},
-        )
-    if project_number is not None and repo is not None:
-        return ConfigInvalidError(
+            {"list_projects": True},
+        ),
+        (
+            project_number is not None and repo is not None,
             "Flags -p and -r are mutually exclusive.",
-            details={"project": project_number, "repo": repo},
-        )
-    if issue_number is not None and repo is None:
-        return ConfigInvalidError(
+            {"project": project_number, "repo": repo},
+        ),
+        (
+            issue_number is not None and repo is None,
             "Flag -i requires -r <owner/repo>.",
-            details={"issue": issue_number},
-        )
-    if sprint is not None and project_number is None:
-        return ConfigInvalidError(
+            {"issue": issue_number},
+        ),
+        (
+            sprint is not None and project_number is None,
             "Flag -s requires -p <NUM>.",
-            details={"sprint": sprint},
-        )
-    if not list_projects and project_number is None and repo is None:
-        return ConfigInvalidError(
+            {"sprint": sprint},
+        ),
+        (
+            not list_projects and project_number is None and repo is None,
             "Specify -P, -p <NUM>, or -r <owner/repo>.",
-            details={"list_projects": list_projects},
-        )
+            {"list_projects": list_projects},
+        ),
+    ]
+    for failed, message, details_map in rules:
+        if failed:
+            return ConfigInvalidError(message, details=details_map)
     return None
 
 
