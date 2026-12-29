@@ -25,11 +25,18 @@ def find_gh() -> str:
 
 
 def run_gh(args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
-    """Execute `gh` using an argument list (shell=False)."""
+    """Execute `gh` using an argument list (shell=False) with UTF-8 decoding."""
     gh_bin = find_gh()
     cmd = [gh_bin, *args]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
     except FileNotFoundError as exc:
         raise GhNotFoundError(
             "GitHub CLI ('gh') could not be executed.",
@@ -61,7 +68,7 @@ def run_gh_json(args: list[str]) -> Any:
     proc = run_gh(args, check=True)
     try:
         return json.loads(proc.stdout)
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, TypeError) as exc:
         raise GhInvalidJsonError(
             "Failed to parse JSON output from gh.",
             details={"args": args, "error": str(exc)},
