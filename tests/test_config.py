@@ -220,9 +220,7 @@ def test_resolve_owner_edge_cases_handled(
     for key, value in env_vars.items():
         monkeypatch.setenv(key, value)
     args = mock_cli_args(**cli_kwargs)
-    runtime_path = (
-        valid_owner_toml if use_runtime else valid_owner_toml.parent / "missing.toml"
-    )
+    runtime_path = valid_owner_toml if use_runtime else valid_owner_toml.parent / "missing.toml"
 
     # Act / Assert
     if raises_exc is not None:
@@ -403,9 +401,7 @@ def test_resolve_owner_precedence_returns_expected_owner(
     for key, value in env_vars.items():
         monkeypatch.setenv(key, value)
     args = mock_cli_args(**cli_kwargs)
-    runtime_path = (
-        valid_owner_toml if use_runtime else valid_owner_toml.parent / "missing.toml"
-    )
+    runtime_path = valid_owner_toml if use_runtime else valid_owner_toml.parent / "missing.toml"
     pyproject_path = (
         valid_pyproject_toml
         if use_pyproject

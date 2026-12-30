@@ -154,9 +154,7 @@ def _validate_owner_type(owner_type: str) -> str:
     """Validate owner type against the supported GitHub account types."""
     if owner_type not in VALID_OWNER_TYPES:
         allowed = ", ".join(sorted(VALID_OWNER_TYPES))
-        raise ConfigError(
-            f"Invalid owner type {owner_type!r}; expected one of: {allowed}"
-        )
+        raise ConfigError(f"Invalid owner type {owner_type!r}; expected one of: {allowed}")
     return owner_type
 
 
@@ -180,12 +178,8 @@ def _read_optional_owner_file(
         data = data.get(key)
     if not isinstance(data, dict):
         return None, None
-    name = (
-        _clean_str(data.get(name_key)) if isinstance(data.get(name_key), str) else None
-    )
-    owner_type = (
-        _clean_str(data.get(type_key)) if isinstance(data.get(type_key), str) else None
-    )
+    name = _clean_str(data.get(name_key)) if isinstance(data.get(name_key), str) else None
+    owner_type = _clean_str(data.get(type_key)) if isinstance(data.get(type_key), str) else None
     return name, owner_type
 
 
@@ -207,9 +201,7 @@ def _validate_fields(raw_fields: Any) -> dict[str, FieldSchema]:
         if field_type == "single_select":
             # A single_select field without options cannot be provisioned usefully.
             if not isinstance(options_raw, list) or not options_raw:
-                raise ConfigError(
-                    f"single_select field {field_name!r} must define options."
-                )
+                raise ConfigError(f"single_select field {field_name!r} must define options.")
             fields[field_name] = FieldSchema(
                 type=field_type, options=tuple(str(o) for o in options_raw)
             )
@@ -232,9 +224,7 @@ def _validate_workflows(raw_workflows: Any) -> dict[str, Any]:
             workflows[name] = value
         elif isinstance(value, dict):
             if not isinstance(value.get("enabled"), bool):
-                raise ConfigError(
-                    f"Workflow {name!r} table must include boolean 'enabled'."
-                )
+                raise ConfigError(f"Workflow {name!r} table must include boolean 'enabled'.")
             # Shallow copy prevents external mutation from altering loaded state.
             workflows[name] = dict(value)
         else:
@@ -273,9 +263,7 @@ def _validate_labels(raw_labels: Any) -> dict[str, LabelSchema]:
             raise ConfigError(f"Label {label_name!r} must be a table.")
         color = str(spec.get("color", ""))
         if not HEX_COLOR_RE.match(color):
-            raise ConfigError(
-                f"Label {label_name!r} has invalid 6-char hex color: {color!r}"
-            )
+            raise ConfigError(f"Label {label_name!r} has invalid 6-char hex color: {color!r}")
         required = spec.get("required")
         if not isinstance(required, bool):
             raise ConfigError(f"Label {label_name!r} must define boolean 'required'.")
@@ -313,9 +301,7 @@ def load_runtime_config(config_path: Path = DEFAULT_RUNTIME_CONFIG) -> OwnerConf
         else None
     )
     if not name or not owner_type:
-        raise ConfigError(
-            f"[owner] in {config_path} must define non-empty 'name' and 'type'."
-        )
+        raise ConfigError(f"[owner] in {config_path} must define non-empty 'name' and 'type'.")
     return OwnerConfig(name=name, type=_validate_owner_type(owner_type))
 
 
@@ -333,9 +319,7 @@ def resolve_owner(
         3. Per-user runtime config (``config/p_mip.toml`` ``[owner]``)
         4. Repository fallback (``pyproject.toml`` ``[tool.p_mip]``)
     """
-    rt_name, rt_type = _read_optional_owner_file(
-        config_path, ("owner",), "name", "type"
-    )
+    rt_name, rt_type = _read_optional_owner_file(config_path, ("owner",), "name", "type")
     py_name, py_type = _read_optional_owner_file(
         pyproject_path,
         ("tool", "p_mip"),
@@ -375,9 +359,7 @@ def load_schema(schema_path: Path = DEFAULT_SCHEMA_CONFIG) -> ProjectSchema:
     data = _read_toml(schema_path)
     project = data.get("project")
     if not isinstance(project, dict):
-        raise ConfigError(
-            f"Schema is missing required section: [project] in {schema_path}"
-        )
+        raise ConfigError(f"Schema is missing required section: [project] in {schema_path}")
 
     repo = data.get("repo")
     raw_labels = repo.get("labels") if isinstance(repo, dict) else None

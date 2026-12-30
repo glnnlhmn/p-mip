@@ -217,9 +217,7 @@ def _compare_single_select(
     """Return missing/extra option drift for a ``single_select`` field, if any."""
     # Coerce missing/null options lists to empty so iteration is always safe.
     raw_options = live_field.get("options") or []
-    live_names = [
-        str(opt.get("name", "")) for opt in raw_options if isinstance(opt, dict)
-    ]
+    live_names = [str(opt.get("name", "")) for opt in raw_options if isinstance(opt, dict)]
     # Compute symmetric drift against the schema's ordered option tuple.
     missing = [opt for opt in expected_options if opt not in live_names]
     extra = [opt for opt in live_names if opt not in expected_options]
@@ -381,9 +379,7 @@ def _check_single_repo_labels(
 
     # Collect present label names, ignoring any unexpected non-dict entries.
     present = {
-        str(entry["name"])
-        for entry in payload
-        if isinstance(entry, dict) and "name" in entry
+        str(entry["name"]) for entry in payload if isinstance(entry, dict) and "name" in entry
     }
     missing = [label for label in required_labels if label not in present]
     if missing:

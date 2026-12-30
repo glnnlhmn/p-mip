@@ -25,9 +25,7 @@ _REPO_RE = re.compile(r"^[^/\s]+/[^/\s]+$")
 
 def _validate_repo(value: str) -> str:
     if not _REPO_RE.match(value):
-        raise argparse.ArgumentTypeError(
-            f"Invalid repo '{value}'. Expected <owner/repo> format."
-        )
+        raise argparse.ArgumentTypeError(f"Invalid repo '{value}'. Expected <owner/repo> format.")
     return value
 
 
@@ -133,30 +131,18 @@ def build_parser() -> argparse.ArgumentParser:
         prog="mip",
         description="Raw JSON data extraction CLI for GitHub projects, open issues, and branches.",
     )
-    parser.add_argument(
-        "-V", "--version", action="version", version=f"p-mip {__version__}"
-    )
-    parser.add_argument(
-        "--config", metavar="PATH", help="Override P_MIP_CONFIG TOML file path."
-    )
+    parser.add_argument("-V", "--version", action="version", version=f"p-mip {__version__}")
+    parser.add_argument("--config", metavar="PATH", help="Override P_MIP_CONFIG TOML file path.")
 
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    get_parser = subparsers.add_parser(
-        "get", help="Extract raw JSON for projects or open issues."
-    )
+    get_parser = subparsers.add_parser("get", help="Extract raw JSON for projects or open issues.")
     get_parser.add_argument(
         "-p", "--project", type=int, metavar="NUM", help="Target project number."
     )
-    get_parser.add_argument(
-        "-P", "--projects", action="store_true", help="List all projects."
-    )
-    get_parser.add_argument(
-        "-i", "--issue", type=int, metavar="NUM", help="Target issue number."
-    )
-    get_parser.add_argument(
-        "-I", "--issues", action="store_true", help="List open issues."
-    )
+    get_parser.add_argument("-P", "--projects", action="store_true", help="List all projects.")
+    get_parser.add_argument("-i", "--issue", type=int, metavar="NUM", help="Target issue number.")
+    get_parser.add_argument("-I", "--issues", action="store_true", help="List open issues.")
     get_parser.add_argument(
         "-s", "--sprint", type=int, metavar="NUM", help="Filter open issues by sprint."
     )

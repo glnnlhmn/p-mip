@@ -255,9 +255,7 @@ def test_branches_subparser_accepts_project_or_repo(
     "argv",
     [
         pytest.param(["get", "-p", "abc"], id="TC-37_get_non_int_p"),
-        pytest.param(
-            ["get", "-r", "glnnlhmn/p-mip", "-i", "abc"], id="TC-38_get_non_int_i"
-        ),
+        pytest.param(["get", "-r", "glnnlhmn/p-mip", "-i", "abc"], id="TC-38_get_non_int_i"),
         pytest.param(["branches", "-p", "abc"], id="TC-39_branches_non_int_p"),
         pytest.param(["config", "-p", "abc"], id="TC-40_config_non_int_p"),
     ],

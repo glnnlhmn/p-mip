@@ -295,9 +295,7 @@ def test_repo_branches_empty_list(
 
     # Assert
     assert code == 0
-    assert parse_json_stream(out)["data"]["repos"] == [
-        {"repo": "glnnlhmn/p-mip", "branches": []}
-    ]
+    assert parse_json_stream(out)["data"]["repos"] == [{"repo": "glnnlhmn/p-mip", "branches": []}]
 
 
 @pytest.mark.regression
@@ -586,11 +584,7 @@ def test_stdout_only_creates_no_files(
     monkeypatch.setattr(
         cmd_branches,
         "run_gh_json",
-        lambda args: (
-            {"items": []}
-            if args[:2] == ["project", "item-list"]
-            else [{"name": "main"}]
-        ),
+        lambda args: {"items": []} if args[:2] == ["project", "item-list"] else [{"name": "main"}],
     )
     out = io.StringIO()
 

@@ -32,9 +32,7 @@ __version__ = "1.0.0+build.6"
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
-MUTATING_GH_TOKENS = frozenset(
-    {"create", "edit", "delete", "add", "remove", "close", "reopen"}
-)
+MUTATING_GH_TOKENS = frozenset({"create", "edit", "delete", "add", "remove", "close", "reopen"})
 
 # ------------------------------------------------------------------------------
 # Synthetic TOML payloads
@@ -338,19 +336,13 @@ def make_gh_runner() -> Callable[..., Callable[..., subprocess.CompletedProcess[
         recorded_cmds: list[list[str]] | None = None,
     ) -> Callable[..., subprocess.CompletedProcess[str]]:
         active_project = (
-            load_json_fixture("project_view.json")
-            if project_payload is None
-            else project_payload
+            load_json_fixture("project_view.json") if project_payload is None else project_payload
         )
         active_fields = (
-            load_json_fixture("project_fields.json")
-            if fields_payload is None
-            else fields_payload
+            load_json_fixture("project_fields.json") if fields_payload is None else fields_payload
         )
         active_items = (
-            load_json_fixture("project_items.json")
-            if items_payload is None
-            else items_payload
+            load_json_fixture("project_items.json") if items_payload is None else items_payload
         )
         active_labels = (
             {
@@ -380,10 +372,7 @@ def make_gh_runner() -> Callable[..., Callable[..., subprocess.CompletedProcess[
                     )
                 return _make_completed_process(
                     cmd,
-                    stdout=(
-                        f"Logged in to github.com as glnnlhmn\n"
-                        f"Token scopes: {auth_scopes}\n"
-                    ),
+                    stdout=(f"Logged in to github.com as glnnlhmn\nToken scopes: {auth_scopes}\n"),
                 )
 
             if cmd[:2] == ["gh", "api"] and any("users/" in part for part in cmd):
