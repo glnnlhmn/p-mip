@@ -5,10 +5,12 @@ Offline unit, regression, and integrity tests for ``p_mip.commands.branches``.
 Operational Role:
  Verifies the read-only ``mip branches`` command handler across multi-repo
  project snapshots (``-p <NUM>``) and single-repository queries
- (``-r <owner/repo>``). Uses shared fixtures and helpers from
- ``tests/conftest.py`` to enforce plain string branch names, deterministic
- sorting, deduplication, strict JSON envelopes, defensive flag/type/format
- and payload-shape guards (TC-01 through TC-20), and zero stray file output.
+ (``-r <owner/repo>``), with plain-text stdout (no JSON envelope) and
+ ``-d`` / ``--details`` state annotations (``active``, ``merged``, ``closed``).
+ Uses shared fixtures and helpers from ``tests/conftest.py`` to enforce
+ deterministic sorting, deduplication across live branches and PR history,
+ defensive flag/type/format and payload-shape guards, and zero stray file
+ output.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from p_mip.config import ConfigError, OwnerConfig
 from p_mip.errors import GhApiError, GhInvalidJsonError, GhNotFoundError
 from tests.conftest import parse_json_stream
 
-__version__ = "1.0.0+build.1"
+__version__ = "1.0.0+build.3"
 
 # ------------------------------------------------------------------------------
 # Module-Level Parameter Sets (Guard & Rare Cases)
@@ -79,6 +81,11 @@ BAD_BRANCHES_PAYLOAD_CASES = [
     pytest.param(["not-a-dict"], id="TC-14_branch_entry_not_dict"),
 ]
 
+BAD_PR_PAYLOAD_CASES = [
+    pytest.param({"not": "a-list"}, id="TC-14b_prs_not_list"),
+    pytest.param(["not-a-dict"], id="TC-14b_pr_entry_not_dict"),
+]
+
 NOT_FOUND_CASES = [
     pytest.param({"project_number": 999}, id="TC-20_project_404"),
     pytest.param({"repo": "glnnlhmn/does-not-exist"}, id="TC-20_repo_404"),
@@ -87,7 +94,7 @@ NOT_FOUND_CASES = [
 
 # ------------------------------------------------------------------------------
 # GROUP 1: Smoke & Primary Entrypoints
-# Note: End-to-end happy paths for -p <NUM> and -r <owner/repo>.
+# Note: Plain-text happy paths for -p <NUM>, -r <owner/repo>, and -d details.
 # ------------------------------------------------------------------------------
 
 
@@ -98,7 +105,7 @@ def test_project_branches_lists_all_linked_repos(
     sample_owner: OwnerConfig,
     sample_multi_repo_project_items: list[dict[str, Any]],
 ) -> None:
-    """Verify TC-01: -p 5 lists branches across linked repos sorted alphabetically."""
+    """Verify TC-01: -p 5 prints multi-repo plain text with headers and blank separator."""
     # Arrange
     monkeypatch.setattr(cmd_branches, "load_runtime_config", lambda _p: sample_owner)
 
@@ -109,6 +116,8 @@ def test_project_branches_lists_all_linked_repos(
             return [{"name": "main"}, {"name": "prism"}]
         if args[1] == "repos/glnnlhmn/p-mip/branches":
             return [{"name": "main"}, {"name": "aperture"}]
+        if args[:2] == ["pr", "list"]:
+            return []
         raise AssertionError(f"Unexpected gh call: {args}")
 
     monkeypatch.setattr(cmd_branches, "run_gh_json", _fake_gh)
@@ -119,11 +128,7 @@ def test_project_branches_lists_all_linked_repos(
 
     # Assert
     assert code == 0
-    payload = parse_json_stream(out)
-    assert payload["data"]["repos"] == [
-        {"repo": "glnnlhmn/crisp-ci", "branches": ["main", "prism"]},
-        {"repo": "glnnlhmn/p-mip", "branches": ["aperture", "main"]},
-    ]
+    assert out.getvalue() == ("glnnlhmn/crisp-ci\nmain\nprism\n\nglnnlhmn/p-mip\naperture\nmain\n")
 
 
 @pytest.mark.smoke
@@ -132,14 +137,16 @@ def test_repo_branches_filters_single_repo(
     monkeypatch: pytest.MonkeyPatch,
     sample_owner: OwnerConfig,
 ) -> None:
-    """Verify TC-02: -r glnnlhmn/p-mip queries only that repo via paginated gh api."""
+    """Verify TC-02: -r queries live branches and PR history and prints bare names."""
     # Arrange
     seen_args: list[list[str]] = []
     monkeypatch.setattr(cmd_branches, "load_runtime_config", lambda _p: sample_owner)
 
     def _fake_gh(args: list[str]) -> Any:
         seen_args.append(list(args))
-        return [{"name": "main"}, {"name": "photon"}]
+        if args[0] == "api":
+            return [{"name": "main"}, {"name": "photon"}]
+        return [{"headRefName": "laser", "state": "MERGED"}]
 
     monkeypatch.setattr(cmd_branches, "run_gh_json", _fake_gh)
     out = io.StringIO()
@@ -149,15 +156,27 @@ def test_repo_branches_filters_single_repo(
 
     # Assert
     assert code == 0
-    assert seen_args == [["api", "repos/glnnlhmn/p-mip/branches", "--paginate"]]
-    assert parse_json_stream(out)["data"]["repos"] == [
-        {"repo": "glnnlhmn/p-mip", "branches": ["main", "photon"]}
+    assert seen_args == [
+        ["api", "repos/glnnlhmn/p-mip/branches", "--paginate"],
+        [
+            "pr",
+            "list",
+            "--repo",
+            "glnnlhmn/p-mip",
+            "--state",
+            "all",
+            "--limit",
+            "200",
+            "--json",
+            "headRefName,state",
+        ],
     ]
+    assert out.getvalue() == "laser\nmain\nphoton\n"
 
 
 # ------------------------------------------------------------------------------
 # GROUP 2: Core Logic & Happy Paths
-# Note: Repository deduplication and standard JSON envelope contract.
+# Note: Repo deduplication, plain-text stdout invariant, and -d details mode.
 # ------------------------------------------------------------------------------
 
 
@@ -167,16 +186,20 @@ def test_project_branches_deduplicates_repos(
     sample_owner: OwnerConfig,
     sample_multi_repo_project_items: list[dict[str, Any]],
 ) -> None:
-    """Verify TC-03: repeated project items referencing the same repo call gh api once."""
+    """Verify TC-03: repeated project items referencing the same repo query once."""
     # Arrange
-    branch_calls: list[str] = []
+    api_calls: list[str] = []
+    pr_calls: list[str] = []
     monkeypatch.setattr(cmd_branches, "load_runtime_config", lambda _p: sample_owner)
 
     def _fake_gh(args: list[str]) -> Any:
         if args[:2] == ["project", "item-list"]:
             return {"items": sample_multi_repo_project_items}
-        branch_calls.append(args[1])
-        return [{"name": "main"}]
+        if args[0] == "api":
+            api_calls.append(args[1])
+            return [{"name": "main"}]
+        pr_calls.append(args[3])
+        return []
 
     monkeypatch.setattr(cmd_branches, "run_gh_json", _fake_gh)
     out = io.StringIO()
@@ -186,21 +209,26 @@ def test_project_branches_deduplicates_repos(
 
     # Assert
     assert code == 0
-    assert branch_calls == [
+    assert api_calls == [
         "repos/glnnlhmn/crisp-ci/branches",
         "repos/glnnlhmn/p-mip/branches",
     ]
+    assert pr_calls == ["glnnlhmn/crisp-ci", "glnnlhmn/p-mip"]
 
 
 @pytest.mark.unit
-def test_branches_emits_standard_json_envelope(
+def test_branches_emits_plain_text_never_json_envelope(
     monkeypatch: pytest.MonkeyPatch,
     sample_owner: OwnerConfig,
 ) -> None:
-    """Verify TC-04: output uses standard meta/data JSON envelope for branches."""
+    """Verify TC-04: stdout never contains a JSON envelope."""
     # Arrange
     monkeypatch.setattr(cmd_branches, "load_runtime_config", lambda _p: sample_owner)
-    monkeypatch.setattr(cmd_branches, "run_gh_json", lambda _args: [{"name": "main"}])
+    monkeypatch.setattr(
+        cmd_branches,
+        "run_gh_json",
+        lambda args: [{"name": "main"}] if args[0] == "api" else [],
+    )
     out = io.StringIO()
 
     # Act
@@ -208,18 +236,150 @@ def test_branches_emits_standard_json_envelope(
 
     # Assert
     assert code == 0
-    payload = parse_json_stream(out)
-    meta = payload["meta"]
-    assert meta["command"] == "branches"
-    assert meta["owner"] == sample_owner.name
-    assert meta["owner_type"] == sample_owner.type
-    assert meta["args"]["repo"] == "glnnlhmn/p-mip"
-    assert "repos" in payload["data"]
+    raw = out.getvalue()
+    assert raw == "main\n"
+    assert "{" not in raw
+    assert '"meta"' not in raw
+    assert '"repos"' not in raw
+
+
+@pytest.mark.unit
+def test_repo_branches_details_shows_active_merged_closed(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_owner: OwnerConfig,
+) -> None:
+    """Verify -d includes active, merged, and closed states for a single repo."""
+    # Arrange
+    monkeypatch.setattr(cmd_branches, "load_runtime_config", lambda _p: sample_owner)
+
+    def _fake_gh(args: list[str]) -> Any:
+        if args[0] == "api":
+            return [{"name": "main"}, {"name": "corona"}]
+        return [
+            {"headRefName": "laser", "state": "MERGED"},
+            {"headRefName": "old-spike", "state": "CLOSED"},
+        ]
+
+    monkeypatch.setattr(cmd_branches, "run_gh_json", _fake_gh)
+    out = io.StringIO()
+
+    # Act
+    code = cmd_branches.run_branches(repo="glnnlhmn/p-mip", details=True, stream=out)
+
+    # Assert
+    assert code == 0
+    assert out.getvalue() == ("corona  active\nlaser  merged\nmain  active\nold-spike  closed\n")
+
+
+@pytest.mark.unit
+def test_project_branches_details_multi_repo_keeps_headers(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_owner: OwnerConfig,
+    sample_multi_repo_project_items: list[dict[str, Any]],
+) -> None:
+    """Verify -d with multiple repos keeps owner/repo headers and blank separator."""
+    # Arrange
+    monkeypatch.setattr(cmd_branches, "load_runtime_config", lambda _p: sample_owner)
+
+    def _fake_gh(args: list[str]) -> Any:
+        if args[:2] == ["project", "item-list"]:
+            return {"items": sample_multi_repo_project_items}
+        if args[1] == "repos/glnnlhmn/crisp-ci/branches":
+            return [{"name": "main"}]
+        if args[1] == "repos/glnnlhmn/p-mip/branches":
+            return [{"name": "main"}]
+        if args[:2] == ["pr", "list"] and args[3] == "glnnlhmn/crisp-ci":
+            return [{"headRefName": "prism", "state": "MERGED"}]
+        return [{"headRefName": "aperture", "state": "CLOSED"}]
+
+    monkeypatch.setattr(cmd_branches, "run_gh_json", _fake_gh)
+    out = io.StringIO()
+
+    # Act
+    code = cmd_branches.run_branches(project_number=5, details=True, stream=out)
+
+    # Assert
+    assert code == 0
+    assert out.getvalue() == (
+        "glnnlhmn/crisp-ci\n"
+        "main  active\n"
+        "prism  merged\n"
+        "\n"
+        "glnnlhmn/p-mip\n"
+        "aperture  closed\n"
+        "main  active\n"
+    )
+
+
+@pytest.mark.unit
+def test_branch_deduplication_prefers_active_then_merged_then_closed(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_owner: OwnerConfig,
+) -> None:
+    """Verify live branch stays active even with merged PR; merged beats closed."""
+    # Arrange
+    monkeypatch.setattr(cmd_branches, "load_runtime_config", lambda _p: sample_owner)
+
+    def _fake_gh(args: list[str]) -> Any:
+        if args[0] == "api":
+            return [{"name": "main"}, {"name": "still-live"}]
+        return [
+            {"headRefName": "still-live", "state": "MERGED"},
+            {"headRefName": "still-live", "state": "CLOSED"},
+            {"headRefName": "reworked", "state": "CLOSED"},
+            {"headRefName": "reworked", "state": "MERGED"},
+            {"headRefName": "abandoned", "state": "CLOSED"},
+            {"headRefName": "", "state": "MERGED"},
+            {"headRefName": None, "state": "CLOSED"},
+        ]
+
+    monkeypatch.setattr(cmd_branches, "run_gh_json", _fake_gh)
+    out = io.StringIO()
+
+    # Act
+    code = cmd_branches.run_branches(repo="glnnlhmn/p-mip", details=True, stream=out)
+
+    # Assert
+    assert code == 0
+    assert out.getvalue() == (
+        "abandoned  closed\nmain  active\nreworked  merged\nstill-live  active\n"
+    )
+
+
+@pytest.mark.regression
+def test_branch_deduplication_keeps_merged_when_followed_by_closed(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_owner: OwnerConfig,
+) -> None:
+    """Verify a subsequent closed PR does not overwrite an existing merged or closed state."""
+    # Arrange
+    monkeypatch.setattr(cmd_branches, "load_runtime_config", lambda _p: sample_owner)
+
+    def _fake_gh(args: list[str]) -> Any:
+        if args[0] == "api":
+            return [{"name": "main"}]
+        return [
+            {"headRefName": "shipped", "state": "MERGED"},
+            {"headRefName": "shipped", "state": "CLOSED"},
+            {"headRefName": "abandoned", "state": "CLOSED"},
+            {"headRefName": "abandoned", "state": "CLOSED"},
+        ]
+
+    monkeypatch.setattr(cmd_branches, "run_gh_json", _fake_gh)
+    out = io.StringIO()
+
+    # Act
+    code = cmd_branches.run_branches(repo="glnnlhmn/p-mip", details=True, stream=out)
+
+    # Assert
+    assert code == 0
+    assert out.getvalue() == ("abandoned  closed\nmain  active\nshipped  merged\n")
 
 
 # ------------------------------------------------------------------------------
 # GROUP 3: Edge Cases & Boundary Conditions
-# Note: Draft items, empty project/repo, special branch names, sorting, trimming.
+# Note: Single linked repo omits header, empty project/repo, special names,
+# deterministic sorting, and repo whitespace trimming.
 # ------------------------------------------------------------------------------
 
 
@@ -228,7 +388,7 @@ def test_project_branches_skips_draft_items(
     monkeypatch: pytest.MonkeyPatch,
     sample_owner: OwnerConfig,
 ) -> None:
-    """Verify TC-05: draft items missing content.repository are skipped cleanly."""
+    """Verify TC-05: drafts skipped; single linked repo omits owner/repo header."""
     # Arrange
     monkeypatch.setattr(cmd_branches, "load_runtime_config", lambda _p: sample_owner)
 
@@ -241,7 +401,9 @@ def test_project_branches_skips_draft_items(
                     {"content": {"repository": "glnnlhmn/p-mip"}},
                 ]
             }
-        return [{"name": "main"}]
+        if args[0] == "api":
+            return [{"name": "main"}]
+        return []
 
     monkeypatch.setattr(cmd_branches, "run_gh_json", _fake_gh)
     out = io.StringIO()
@@ -251,9 +413,7 @@ def test_project_branches_skips_draft_items(
 
     # Assert
     assert code == 0
-    assert parse_json_stream(out)["data"]["repos"] == [
-        {"repo": "glnnlhmn/p-mip", "branches": ["main"]}
-    ]
+    assert out.getvalue() == "main\n"
 
 
 @pytest.mark.regression
@@ -261,7 +421,7 @@ def test_project_branches_empty_when_no_linked_repos(
     monkeypatch: pytest.MonkeyPatch,
     sample_owner: OwnerConfig,
 ) -> None:
-    """Verify TC-06: empty project or draft-only items return data.repos == []."""
+    """Verify TC-06: empty project or draft-only items emit empty stdout."""
     # Arrange
     monkeypatch.setattr(cmd_branches, "load_runtime_config", lambda _p: sample_owner)
     monkeypatch.setattr(
@@ -276,7 +436,7 @@ def test_project_branches_empty_when_no_linked_repos(
 
     # Assert
     assert code == 0
-    assert parse_json_stream(out)["data"]["repos"] == []
+    assert out.getvalue() == ""
 
 
 @pytest.mark.regression
@@ -284,7 +444,7 @@ def test_repo_branches_empty_list(
     monkeypatch: pytest.MonkeyPatch,
     sample_owner: OwnerConfig,
 ) -> None:
-    """Verify TC-07: repo returning [] from gh api emits branches == []."""
+    """Verify TC-07: empty remote branch list and empty PR history emit empty stdout."""
     # Arrange
     monkeypatch.setattr(cmd_branches, "load_runtime_config", lambda _p: sample_owner)
     monkeypatch.setattr(cmd_branches, "run_gh_json", lambda _args: [])
@@ -295,7 +455,7 @@ def test_repo_branches_empty_list(
 
     # Assert
     assert code == 0
-    assert parse_json_stream(out)["data"]["repos"] == [{"repo": "glnnlhmn/p-mip", "branches": []}]
+    assert out.getvalue() == ""
 
 
 @pytest.mark.regression
@@ -309,11 +469,15 @@ def test_branches_preserves_special_branch_names(
     monkeypatch.setattr(
         cmd_branches,
         "run_gh_json",
-        lambda _args: [
-            {"name": "feat/foo-bar"},
-            {"name": "v1.0.0"},
-            {"name": "release_2026"},
-        ],
+        lambda args: (
+            [
+                {"name": "feat/foo-bar"},
+                {"name": "v1.0.0"},
+                {"name": "release_2026"},
+            ]
+            if args[0] == "api"
+            else []
+        ),
     )
     out = io.StringIO()
 
@@ -322,8 +486,7 @@ def test_branches_preserves_special_branch_names(
 
     # Assert
     assert code == 0
-    branches = parse_json_stream(out)["data"]["repos"][0]["branches"]
-    assert branches == ["feat/foo-bar", "release_2026", "v1.0.0"]
+    assert out.getvalue() == "feat/foo-bar\nrelease_2026\nv1.0.0\n"
 
 
 @pytest.mark.regression
@@ -337,7 +500,11 @@ def test_branches_sorted_deterministically(
     monkeypatch.setattr(
         cmd_branches,
         "run_gh_json",
-        lambda _args: [{"name": "zebra"}, {"name": "main"}, {"name": "aperture"}],
+        lambda args: (
+            [{"name": "zebra"}, {"name": "main"}, {"name": "aperture"}]
+            if args[0] == "api"
+            else [{"headRefName": "beta", "state": "MERGED"}]
+        ),
     )
     out = io.StringIO()
 
@@ -346,8 +513,7 @@ def test_branches_sorted_deterministically(
 
     # Assert
     assert code == 0
-    branches = parse_json_stream(out)["data"]["repos"][0]["branches"]
-    assert branches == ["aperture", "main", "zebra"]
+    assert out.getvalue() == "aperture\nbeta\nmain\nzebra\n"
 
 
 @pytest.mark.regression
@@ -355,14 +521,14 @@ def test_repo_flag_strips_surrounding_whitespace(
     monkeypatch: pytest.MonkeyPatch,
     sample_owner: OwnerConfig,
 ) -> None:
-    """Verify TC-10: surrounding whitespace on repo is trimmed before querying gh api."""
+    """Verify TC-10: surrounding whitespace on repo is trimmed before querying gh."""
     # Arrange
     seen_args: list[list[str]] = []
     monkeypatch.setattr(cmd_branches, "load_runtime_config", lambda _p: sample_owner)
 
     def _fake_gh(args: list[str]) -> Any:
         seen_args.append(list(args))
-        return [{"name": "main"}]
+        return [{"name": "main"}] if args[0] == "api" else []
 
     monkeypatch.setattr(cmd_branches, "run_gh_json", _fake_gh)
     out = io.StringIO()
@@ -373,7 +539,8 @@ def test_repo_flag_strips_surrounding_whitespace(
     # Assert
     assert code == 0
     assert seen_args[0][1] == "repos/glnnlhmn/p-mip/branches"
-    assert parse_json_stream(out)["data"]["repos"][0]["repo"] == "glnnlhmn/p-mip"
+    assert seen_args[1][3] == "glnnlhmn/p-mip"
+    assert out.getvalue() == "main\n"
 
 
 # ------------------------------------------------------------------------------
@@ -468,6 +635,31 @@ def test_unexpected_branches_payload_emits_invalid_json(
     # Arrange
     monkeypatch.setattr(cmd_branches, "load_runtime_config", lambda _p: sample_owner)
     monkeypatch.setattr(cmd_branches, "run_gh_json", lambda _args: bad_payload)
+    err = io.StringIO()
+
+    # Act
+    code = cmd_branches.run_branches(repo="glnnlhmn/p-mip", err_stream=err)
+
+    # Assert
+    assert code == 1
+    assert parse_json_stream(err)["error"]["code"] == "GH_INVALID_JSON"
+
+
+@pytest.mark.regression
+@pytest.mark.parametrize("bad_payload", BAD_PR_PAYLOAD_CASES)
+def test_unexpected_pr_list_payload_emits_invalid_json(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_owner: OwnerConfig,
+    bad_payload: Any,
+) -> None:
+    """Verify TC-14b: malformed gh pr list payload emits GH_INVALID_JSON."""
+    # Arrange
+    monkeypatch.setattr(cmd_branches, "load_runtime_config", lambda _p: sample_owner)
+    monkeypatch.setattr(
+        cmd_branches,
+        "run_gh_json",
+        lambda args: [{"name": "main"}] if args[0] == "api" else bad_payload,
+    )
     err = io.StringIO()
 
     # Act
@@ -581,11 +773,15 @@ def test_stdout_only_creates_no_files(
     # Arrange
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cmd_branches, "load_runtime_config", lambda _p: sample_owner)
-    monkeypatch.setattr(
-        cmd_branches,
-        "run_gh_json",
-        lambda args: {"items": []} if args[:2] == ["project", "item-list"] else [{"name": "main"}],
-    )
+
+    def _fake_gh(args: list[str]) -> Any:
+        if args[:2] == ["project", "item-list"]:
+            return {"items": []}
+        if args[0] == "api":
+            return [{"name": "main"}]
+        return []
+
+    monkeypatch.setattr(cmd_branches, "run_gh_json", _fake_gh)
     out = io.StringIO()
 
     # Act

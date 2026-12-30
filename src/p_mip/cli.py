@@ -18,7 +18,7 @@ from p_mip.config import DEFAULT_RUNTIME_CONFIG
 from p_mip.errors import PMipError
 from p_mip.output import emit_error
 
-__file_version__ = "1.0.0+build.2"
+__file_version__ = "1.0.0+build.3"
 
 _REPO_RE = re.compile(r"^[^/\s]+/[^/\s]+$")
 
@@ -112,6 +112,7 @@ def _dispatch_command(args: argparse.Namespace, config_path: Path) -> int:
         return run_branches(
             project_number=args.project,
             repo=args.repo,
+            details=args.details,
             config_path=config_path,
         )
     return run_get(
@@ -172,6 +173,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=_validate_repo,
         metavar="OWNER/REPO",
         help="Filter to one repository.",
+    )
+    branches_parser.add_argument(
+        "-d",
+        "--details",
+        action="store_true",
+        help="Include branch state (active, merged, closed).",
     )
 
     config_parser = subparsers.add_parser(

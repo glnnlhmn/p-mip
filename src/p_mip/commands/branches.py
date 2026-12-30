@@ -3,17 +3,23 @@
 Read-only GitHub branch snapshot queries for ``mip branches``.
 
 Operational Role:
- Executes strictly non-mutating ``gh`` CLI queries to collect active branch
- names across repositories:
+ Executes strictly non-mutating ``gh`` CLI queries to collect active remote
+ branches and historical PR head branches across repositories:
  - ``mip branches -p <NUM>`` inspects project items, deduplicates linked
-   repositories, and emits sorted plain-string branch lists per repository.
- - ``mip branches -r <owner/repo>`` queries branches for a single repository.
- All modes emit the standard JSON envelope to stdout with zero file output.
+   repositories, and prints plain-text branch lines (with ``owner/repo``
+   headers when multiple repositories are linked).
+ - ``mip branches -r <owner/repo>`` prints plain-text branch lines for one
+   repository without a header line.
+ - ``-d`` / ``--details`` appends each branch's state (``active``, ``merged``,
+   or ``closed``).
+ Stdout is always plain text (no JSON envelope). Errors still emit the JSON
+ error envelope to stderr via ``emit_error()``.
 """
 
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -25,14 +31,15 @@ from p_mip.config import (
 )
 from p_mip.errors import ConfigInvalidError, GhInvalidJsonError, PMipError
 from p_mip.gh_client import run_gh_json
-from p_mip.output import emit_error, emit_success
+from p_mip.output import emit_error
 
-__version__ = "1.0.0+build.1"
+__version__ = "1.0.0+build.2"
 
 __all__ = ["run_branches"]
 
 # Matches strictly two non-empty, slash-free, whitespace-free segments.
 _REPO_PATTERN = re.compile(r"^[^/\s]+/[^/\s]+$")
+_PR_HISTORY_LIMIT = "200"
 
 # ------------------------------------------------------------------------------
 # Input Validation Helpers
@@ -137,8 +144,8 @@ def _extract_linked_repos(items: list[dict[str, Any]]) -> list[str]:
     return sorted(repos)
 
 
-def _fetch_repo_branches(repo: str) -> list[str]:
-    """Fetch and deterministically sort plain-string branch names for one repo."""
+def _fetch_live_branch_names(repo: str) -> list[str]:
+    """Fetch active remote branch names via ``gh api repos/<repo>/branches``."""
     payload = run_gh_json(
         [
             "api",
@@ -166,7 +173,100 @@ def _fetch_repo_branches(repo: str) -> list[str]:
                 details={"repo": repo},
             )
         names.append(name)
-    return sorted(names)
+    return names
+
+
+def _fetch_pr_history(repo: str) -> list[dict[str, Any]]:
+    """Fetch PR head branch names and states via ``gh pr list``."""
+    payload = run_gh_json(
+        [
+            "pr",
+            "list",
+            "--repo",
+            repo,
+            "--state",
+            "all",
+            "--limit",
+            _PR_HISTORY_LIMIT,
+            "--json",
+            "headRefName,state",
+        ]
+    )
+    if not isinstance(payload, list):
+        raise GhInvalidJsonError(
+            "Unexpected payload shape from gh pr list.",
+            details={"repo": repo},
+        )
+
+    records: list[dict[str, Any]] = []
+    for entry in payload:
+        if not isinstance(entry, dict):
+            raise GhInvalidJsonError(
+                "PR entry must be a JSON object.",
+                details={"repo": repo},
+            )
+        records.append(entry)
+    return records
+
+
+def _fetch_repo_branches(repo: str) -> list[tuple[str, str]]:
+    """Return sorted ``(branch_name, state)`` pairs combining live and PR branches.
+
+    Live remote branches always stay ``"active"``. Historical PR branches not
+    present remotely resolve to ``"merged"`` if any PR merged, else ``"closed"``.
+    """
+    branch_states: dict[str, str] = {name: "active" for name in _fetch_live_branch_names(repo)}
+    for pr in _fetch_pr_history(repo):
+        raw_name = pr.get("headRefName")
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            continue
+        name = raw_name.strip()
+        if branch_states.get(name) == "active":
+            continue
+        pr_state = str(pr.get("state") or "").upper()
+        if pr_state == "MERGED":
+            branch_states[name] = "merged"
+        elif name not in branch_states:
+            branch_states[name] = "closed"
+
+    return sorted(branch_states.items(), key=lambda pair: pair[0])
+
+
+# ------------------------------------------------------------------------------
+# Plain-Text Formatting Helpers
+# ------------------------------------------------------------------------------
+
+
+def _format_branch_line(name: str, state: str, *, details: bool) -> str:
+    """Format one branch line for plain stdout output."""
+    if details:
+        return f"{name}  {state}"
+    return name
+
+
+def _emit_plain_branches(
+    repos_data: list[tuple[str, list[tuple[str, str]]]],
+    *,
+    details: bool,
+    stream: Any,
+) -> None:
+    """Write plain-text branch lines directly to stdout (no JSON envelope)."""
+    if not repos_data:
+        return
+
+    target = stream if stream is not None else sys.stdout
+    show_headers = len(repos_data) > 1
+    blocks: list[str] = []
+
+    for repo_name, branches in repos_data:
+        lines = [_format_branch_line(name, state, details=details) for name, state in branches]
+        if show_headers:
+            blocks.append("\n".join([repo_name, *lines]))
+        elif lines:
+            blocks.append("\n".join(lines))
+
+    if blocks:
+        target.write("\n\n".join(blocks) + "\n")
 
 
 # ------------------------------------------------------------------------------
@@ -177,41 +277,27 @@ def _fetch_repo_branches(repo: str) -> list[str]:
 def _handle_project_branches(
     owner: OwnerConfig,
     project_number: int,
+    *,
+    details: bool,
     stream: Any,
 ) -> int:
-    """Emit branch snapshots for all repositories linked to a project."""
+    """Emit plain-text branch lists for all repositories linked to a project."""
     items = _fetch_project_items(owner, project_number)
     linked_repos = _extract_linked_repos(items)
-    repos_data = [
-        {"repo": repo_name, "branches": _fetch_repo_branches(repo_name)}
-        for repo_name in linked_repos
-    ]
-    emit_success(
-        command="branches",
-        owner=owner.name,
-        owner_type=owner.type,
-        args={"project": project_number},
-        data={"repos": repos_data},
-        stream=stream,
-    )
+    repos_data = [(repo_name, _fetch_repo_branches(repo_name)) for repo_name in linked_repos]
+    _emit_plain_branches(repos_data, details=details, stream=stream)
     return 0
 
 
 def _handle_repo_branches(
-    owner: OwnerConfig,
     repo: str,
+    *,
+    details: bool,
     stream: Any,
 ) -> int:
-    """Emit branch snapshot for a single repository."""
+    """Emit plain-text branch list for a single repository."""
     branches = _fetch_repo_branches(repo)
-    emit_success(
-        command="branches",
-        owner=owner.name,
-        owner_type=owner.type,
-        args={"repo": repo},
-        data={"repos": [{"repo": repo, "branches": branches}]},
-        stream=stream,
-    )
+    _emit_plain_branches([(repo, branches)], details=details, stream=stream)
     return 0
 
 
@@ -224,6 +310,7 @@ def run_branches(
     *,
     project_number: int | None = None,
     repo: str | None = None,
+    details: bool = False,
     config_path: Path = DEFAULT_RUNTIME_CONFIG,
     stream: Any = None,
     err_stream: Any = None,
@@ -249,9 +336,9 @@ def run_branches(
 
     try:
         if normalized_repo is not None:
-            return _handle_repo_branches(owner, normalized_repo, stream=stream)
+            return _handle_repo_branches(normalized_repo, details=details, stream=stream)
         assert project_number is not None
-        return _handle_project_branches(owner, project_number, stream=stream)
+        return _handle_project_branches(owner, project_number, details=details, stream=stream)
     except PMipError as exc:
         emit_error(command="branches", error=exc, stream=err_stream)
         return 1
