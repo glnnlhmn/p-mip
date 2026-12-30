@@ -8,7 +8,8 @@ Operational Role:
  - ``_validate_repo`` format validation.
  - ``_validate_get_args`` pre-implication, ``-s`` -> ``-I`` implication, and
    post-implication validation rules (the 7x7 option matrix).
- - Subparser isolation (``mip branches`` rejecting ``get``-only flags).
+ - Subparser isolation (``mip branches`` accepting ``-d``/``--details`` and
+   rejecting ``get``-only flags).
  - Command dispatch to ``run_config``, ``run_get``, and ``run_branches`` with
    exit-code propagation and ``PMipError`` envelope handling.
  - End-to-end integration confirming the legacy ``not_implemented_yet`` stub
@@ -30,7 +31,7 @@ from p_mip.commands import branches as cmd_branches
 from p_mip.config import DEFAULT_RUNTIME_CONFIG, OwnerConfig
 from p_mip.errors import ConfigInvalidError
 
-__version__ = "1.0.0+build.3"
+__version__ = "1.0.0+build.4"
 
 # ------------------------------------------------------------------------------
 # Module-Level Parameter Sets
@@ -212,7 +213,7 @@ def test_validate_get_args_rejects_invalid_combinations(argv: list[str]) -> None
 
 # ------------------------------------------------------------------------------
 # GROUP 3: Subparser Specifics (branches & config)
-# Note: Config required -p, branches -p/-r parsing, type checks.
+# Note: Config required -p, branches -p/-r/-d parsing, type checks.
 # ------------------------------------------------------------------------------
 
 
@@ -227,14 +228,29 @@ def test_config_subparser_requires_project_flag() -> None:
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    ("argv", "expected_p", "expected_r"),
+    ("argv", "expected_p", "expected_r", "expected_d"),
     [
-        pytest.param(["branches", "-p", "5"], 5, None, id="TC-35_branches_p"),
+        pytest.param(["branches", "-p", "5"], 5, None, False, id="TC-35_branches_p"),
         pytest.param(
             ["branches", "-r", "glnnlhmn/p-mip"],
             None,
             "glnnlhmn/p-mip",
+            False,
             id="TC-36_branches_r",
+        ),
+        pytest.param(
+            ["branches", "-r", "glnnlhmn/p-mip", "-d"],
+            None,
+            "glnnlhmn/p-mip",
+            True,
+            id="TC-36b_branches_r_d",
+        ),
+        pytest.param(
+            ["branches", "-p", "5", "--details"],
+            5,
+            None,
+            True,
+            id="TC-36c_branches_p_details",
         ),
     ],
 )
@@ -242,12 +258,14 @@ def test_branches_subparser_accepts_project_or_repo(
     argv: list[str],
     expected_p: int | None,
     expected_r: str | None,
+    expected_d: bool,
 ) -> None:
-    """Verify TC-35/TC-36: branches parses -p <NUM> and -r <owner/repo>."""
+    """Verify TC-35/TC-36: branches parses -p, -r, and -d/--details."""
     args = cli.build_parser().parse_args(argv)
     assert args.command == "branches"
     assert args.project == expected_p
     assert args.repo == expected_r
+    assert args.details is expected_d
 
 
 @pytest.mark.regression
@@ -358,13 +376,18 @@ def test_main_dispatches_get_to_run_get(
     [
         pytest.param(
             ["branches", "-p", "5"],
-            {"project_number": 5, "repo": None},
+            {"project_number": 5, "repo": None, "details": False},
             id="TC-43_branches_project",
         ),
         pytest.param(
             ["branches", "-r", "glnnlhmn/p-mip"],
-            {"project_number": None, "repo": "glnnlhmn/p-mip"},
+            {"project_number": None, "repo": "glnnlhmn/p-mip", "details": False},
             id="TC-43_branches_repo",
+        ),
+        pytest.param(
+            ["branches", "-r", "glnnlhmn/p-mip", "-d"],
+            {"project_number": None, "repo": "glnnlhmn/p-mip", "details": True},
+            id="TC-43b_branches_repo_details",
         ),
     ],
 )
@@ -392,9 +415,8 @@ def test_main_dispatches_branches_to_run_branches(
 @pytest.mark.regression
 @pytest.mark.parametrize(
     "extra_flag",
-    ["-d", "-s", "-i", "-P", "-I"],
+    ["-s", "-i", "-P", "-I"],
     ids=[
-        "TC-44_reject_d",
         "TC-44_reject_s",
         "TC-44_reject_i",
         "TC-44_reject_P",
@@ -414,12 +436,12 @@ def test_main_no_longer_returns_not_implemented_stub(
     sample_owner: OwnerConfig,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Verify TC-45: main() emits real payloads instead of not_implemented_yet."""
+    """Verify TC-45: main() emits plain-text branches instead of not_implemented_yet."""
     monkeypatch.setattr(cmd_branches, "load_runtime_config", lambda _p: sample_owner)
     monkeypatch.setattr(
         cmd_branches,
         "run_gh_json",
-        lambda _args: [{"name": "main"}, {"name": "beacon"}],
+        lambda args: [{"name": "main"}, {"name": "beacon"}] if args[0] == "api" else [],
     )
 
     code = cli.main(["branches", "-r", "glnnlhmn/p-mip"])
@@ -427,8 +449,7 @@ def test_main_no_longer_returns_not_implemented_stub(
     assert code == 0
     raw = capsys.readouterr().out
     assert "not_implemented_yet" not in raw
-    assert '"repos"' in raw
-    assert '"beacon"' in raw
+    assert raw == "beacon\nmain\n"
 
 
 @pytest.mark.regression

@@ -13,15 +13,16 @@ lint_paths = ["src/", "tests/"]
 smoke_marker = "smoke"
 # Path: crisp.toml
 cov_modules = [
-    "p_mip.config",
     "p_mip.cli",
+    "p_mip.commands.branches",
     "p_mip.commands.config",
     "p_mip.commands.get",
-    "p_mip.commands.branches",
-    "p_mip.gh_client",
+    "p_mip.config",
     "p_mip.errors",
+    "p_mip.gh_client",
     "p_mip.output",
 ]
+
 cov_fail_under = 95
 radon_paths = ["src/p_mip"]
 radon_max_grade = "C"
