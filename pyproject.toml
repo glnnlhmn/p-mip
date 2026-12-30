@@ -8,7 +8,7 @@ name = "p-mip"
 version = "0.1.0"
 description = "Raw JSON data extraction CLI for GitHub projects, open issues, and branches via gh."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 dependencies = []
 
 [project.scripts]
@@ -23,6 +23,7 @@ dev = [
     "pytest>=8.0.0",
     "pytest-cov>=5.0.0",
     "ruff>=0.8.0",              # Unified Python 3.13 linter, formatter, and import sorter
+    "black>=24.0.0",            # Strict code formatter aligned with Ruff
     "mypy>=1.8.0",              # Static type checker
     "radon>=6.0.0",             # Cyclomatic complexity (cc), maintainability (mi), and raw SLOC analyzer
 ]
@@ -53,7 +54,9 @@ omit = [
     "temp/*",
     "gtemp/*",
     "*/__init__.py",
+    "*/__main__.py",
 ]
+
 
 [tool.coverage.report]
 fail_under = 95                 # Minimum workspace-wide gate
@@ -65,5 +68,58 @@ exclude_also = [
     "@(abc\\.)?abstractmethod",
 ]
 
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["src", "tests"]
+extend-exclude = [
+    "archive",
+    "download",
+    "temp",
+    "gtemp",
+    "logs",
+    "reports",
+]
+
+[tool.ruff.lint]
+select = [
+    "E",  # pycodestyle errors
+    "W",  # pycodestyle warnings
+    "F",  # Pyflakes (syntax/unused variables/missing imports)
+    "I",  # isort (clean, deterministic import sorting)
+    "UP", # pyupgrade (modern Python 3.13 syntax upgrades)
+    "B",  # flake8-bugbear (common design bugs and antipatterns)
+]
+ignore = [
+    "E501", # Line length violations (handled by ruff format / black)
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["p_mip"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+docstring-code-format = true
+
+[tool.black]
+line-length = 100
+target-version = ["py313"]
+
 [tool.mypy]
+python_version = "3.13"
 mypy_path = "src"
+explicit_package_bases = true
+ignore_missing_imports = true
+check_untyped_defs = true
+disallow_untyped_defs = false
+warn_return_any = true
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+show_error_codes = true
+pretty = true

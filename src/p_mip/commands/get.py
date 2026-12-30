@@ -386,20 +386,14 @@ def _fetch_repo_issue_states(repo: str) -> dict[int, str]:
             continue
         number = entry.get("number")
         raw_state = entry.get("state")
-        if (
-            isinstance(number, int)
-            and not isinstance(number, bool)
-            and isinstance(raw_state, str)
-        ):
+        if isinstance(number, int) and not isinstance(number, bool) and isinstance(raw_state, str):
             states[number] = raw_state.strip().lower()
     return states
 
 
 def _build_state_map(items: list[dict[str, Any]]) -> StateMap:
     """Hydrate issue states once per unique linked repository in ``items``."""
-    repos = sorted(
-        {pair[0] for item in items if (pair := _item_repo_and_number(item)) is not None}
-    )
+    repos = sorted({pair[0] for item in items if (pair := _item_repo_and_number(item)) is not None})
     state_map: StateMap = {}
     for repo in repos:
         for number, state in _fetch_repo_issue_states(repo).items():
@@ -579,9 +573,7 @@ def _handle_repo_mode(
     else:
         raw_issues = _fetch_repo_issues(repo, details=details)
         data = {
-            "issues": [
-                _normalize_repo_issue(entry, details=details) for entry in raw_issues
-            ],
+            "issues": [_normalize_repo_issue(entry, details=details) for entry in raw_issues],
         }
         args_meta = {
             "repo": repo,

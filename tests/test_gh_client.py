@@ -24,8 +24,8 @@ def _make_proc(
     return subprocess.CompletedProcess(
         args=args,
         returncode=returncode,
-        stdout=stdout,  # type: ignore[arg-type]
-        stderr=stderr,  # type: ignore[arg-type]
+        stdout=stdout,
+        stderr=stderr,
     )
 
 
@@ -151,9 +151,7 @@ def test_run_gh_timeout_or_os_error() -> None:
     """TC-03: OSError from subprocess.run propagates cleanly if not FileNotFoundError."""
     with (
         patch("p_mip.gh_client.find_gh", return_value="/usr/bin/gh"),
-        patch(
-            "p_mip.gh_client.subprocess.run", side_effect=OSError("permission denied")
-        ),
+        patch("p_mip.gh_client.subprocess.run", side_effect=OSError("permission denied")),
         pytest.raises(OSError, match="permission denied"),
     ):
         run_gh(["--version"])
@@ -230,9 +228,7 @@ def test_missing_gh_binary_raises_not_found() -> None:
 @pytest.mark.unit
 def test_unauthenticated_raises_auth_error() -> None:
     """TC-05: non-zero exit with 'not logged in' raises GhAuthError."""
-    proc = _make_proc(
-        ["gh", "auth", "status"], returncode=1, stderr="You are not logged in."
-    )
+    proc = _make_proc(["gh", "auth", "status"], returncode=1, stderr="You are not logged in.")
     with (
         patch("p_mip.gh_client.find_gh", return_value="/usr/bin/gh"),
         patch("p_mip.gh_client.subprocess.run", return_value=proc),

@@ -26,7 +26,7 @@ from p_mip.config import ConfigError, OwnerConfig
 from p_mip.errors import GhApiError, GhInvalidJsonError, GhNotFoundError
 from tests.conftest import parse_json_stream
 
-__version__ = "1.0.0+build.10"
+__version__ = "1.0.0+build.11"
 
 # ------------------------------------------------------------------------------
 # Module-Level Parameter Sets (Guard Cases)
@@ -178,9 +178,7 @@ def test_get_project_issues_open_only(
     assert code == 0
     issues = parse_json_stream(out)["data"]["issues"]
     assert all(issue["state"] == "open" for issue in issues)
-    assert [issue["repo"] for issue in issues] == sorted(
-        issue["repo"] for issue in issues
-    )
+    assert [issue["repo"] for issue in issues] == sorted(issue["repo"] for issue in issues)
     assert "glnnlhmn/crisp-ci" not in [issue["repo"] for issue in issues]
     assert "body" not in issues[0]
     assert "comments" not in issues[0]
@@ -618,17 +616,15 @@ def test_single_project_details_empty_readme_and_zero_items(
     """Verify -p <NUM> -d handles missing readme and zero items cleanly."""
     # Arrange
     monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
-    monkeypatch.setattr(
-        cmd_get,
-        "run_gh_json",
-        lambda args: (
-            {"number": 5, "title": "Empty"}
-            if args[1] == "view"
-            else {"fields": []}
-            if args[1] == "field-list"
-            else {"items": []}
-        ),
-    )
+
+    def _fake_run_gh_json(args: list[str]) -> dict[str, object]:
+        if args[1] == "view":
+            return {"number": 5, "title": "Empty"}
+        if args[1] == "field-list":
+            return {"fields": []}
+        return {"items": []}
+
+    monkeypatch.setattr(cmd_get, "run_gh_json", _fake_run_gh_json)
     out = io.StringIO()
 
     # Act

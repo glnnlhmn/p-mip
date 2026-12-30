@@ -280,9 +280,7 @@ def test_cmd_config_extra_fields_do_not_fail(
     fields_with_extra["fields"].append({"name": "Custom Note", "dataType": "TEXT"})
 
     monkeypatch.setattr("shutil.which", lambda _name: "/usr/bin/gh")
-    monkeypatch.setattr(
-        "subprocess.run", make_gh_runner(fields_payload=fields_with_extra)
-    )
+    monkeypatch.setattr("subprocess.run", make_gh_runner(fields_payload=fields_with_extra))
 
     # Act
     exit_code = run_config(
@@ -382,9 +380,7 @@ def test_cmd_config_skips_items_without_repository(
     items_with_draft["items"].append({"content": {"title": "Draft item without repo"}})
 
     monkeypatch.setattr("shutil.which", lambda _name: "/usr/bin/gh")
-    monkeypatch.setattr(
-        "subprocess.run", make_gh_runner(items_payload=items_with_draft)
-    )
+    monkeypatch.setattr("subprocess.run", make_gh_runner(items_payload=items_with_draft))
 
     # Act
     exit_code = run_config(
@@ -618,9 +614,7 @@ def test_cmd_config_missing_fields_reported_stdout_exit_one(
     ]
 
     monkeypatch.setattr("shutil.which", lambda _name: "/usr/bin/gh")
-    monkeypatch.setattr(
-        "subprocess.run", make_gh_runner(fields_payload=incomplete_fields)
-    )
+    monkeypatch.setattr("subprocess.run", make_gh_runner(fields_payload=incomplete_fields))
 
     # Act
     exit_code = run_config(
@@ -735,6 +729,4 @@ def test_cmd_config_strictly_read_only(
     assert exit_code == 0
     assert len(recorded) > 0
     for cmd in recorded:
-        assert not (MUTATING_GH_TOKENS & set(cmd)), (
-            f"Mutating gh command detected: {cmd}"
-        )
+        assert not (MUTATING_GH_TOKENS & set(cmd)), f"Mutating gh command detected: {cmd}"
