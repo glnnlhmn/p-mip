@@ -19,6 +19,8 @@ cov_modules = [
     "p_mip.commands.get",
     "p_mip.commands.branches",
     "p_mip.gh_client",
+    "p_mip.errors",
+    "p_mip.output",
 ]
 cov_fail_under = 95
 radon_paths = ["src/p_mip"]
