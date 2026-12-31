@@ -9,8 +9,9 @@ Operational Role:
     lookup (``-i``), and expanded detail output (``-d``). Uses shared fixtures and
     helpers from ``tests/conftest.py`` to enforce open-only CSV stdout for ``-P``,
     open-only filtering for ``-p -I``, open+closed reporting for ``-p -s``,
-    real repo state hydration (Issues #21/#22), defensive flag/bounds/payload-shape
-    error mapping, and zero stray file creation.
+    real repo state hydration (Issues #21/#22), Project V2 custom fields
+    (Issue #34 / TC-46 to TC-51), defensive flag/bounds/payload-shape error
+    mapping, and zero stray file creation.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from p_mip.config import ConfigError, OwnerConfig
 from p_mip.errors import GhApiError, GhInvalidJsonError, GhNotFoundError
 from tests.conftest import parse_json_stream
 
-__version__ = "1.0.0+build.11"
+__version__ = "1.0.0+build.12"
 
 # ------------------------------------------------------------------------------
 # Module-Level Parameter Sets (Guard Cases)
@@ -187,7 +188,8 @@ def test_get_project_issues_open_only(
 # ------------------------------------------------------------------------------
 # GROUP 2: Core Logic & Happy Paths
 # Note: Single project (-p / -p -d), repo issues (-r -I / -r -I -d), sprint
-# summaries (-p -s / -p -s -I), single issue (-r -i / -r -i -d), and -p -I -d.
+# summaries (-p -s / -p -s -I), single issue (-r -i / -r -i -d), -p -I -d,
+# and Project V2 custom field extraction (Issue #34: TC-46, TC-48, TC-50, TC-51).
 # ------------------------------------------------------------------------------
 
 
@@ -578,10 +580,236 @@ def test_project_issues_with_details_includes_extra_fields(
     assert len(p_mip_4["comments"]) == 1
 
 
+@pytest.mark.unit
+def test_project_issues_include_populated_custom_fields(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_owner: OwnerConfig,
+) -> None:
+    """Verify TC-46 (Issue #34): -p 5 -I maps exact gh custom field keys."""
+    # Arrange
+    items = [
+        {
+            "id": "PVTI_34",
+            "status": "Todo",
+            "sprint": 3,
+            "sequence": 1,
+            "lOE (hrs)": 2.5,
+            "actual (hrs)": 1.5,
+            "target Date": "2026-12-31",
+            "priority": "High",
+            "content": {
+                "number": 34,
+                "repository": "glnnlhmn/p-mip",
+                "title": "Include project custom fields",
+                "state": "OPEN",
+                "type": "Issue",
+            },
+        }
+    ]
+    monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
+    monkeypatch.setattr(cmd_get, "run_gh_json", _make_item_list_gh_stub(items))
+    out = io.StringIO()
+
+    # Act
+    code = cmd_get.run_get(project_number=5, list_issues=True, stream=out)
+
+    # Assert
+    assert code == 0
+    issue = parse_json_stream(out)["data"]["issues"][0]
+    assert issue["sequence"] == 1
+    assert issue["loe_hrs"] == 2.5
+    assert issue["actual_hrs"] == 1.5
+    assert issue["target_date"] == "2026-12-31"
+    assert issue["priority"] == "High"
+
+
+@pytest.mark.unit
+def test_sprint_issues_include_custom_fields_open_and_closed(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_owner: OwnerConfig,
+) -> None:
+    """Verify TC-48 (Issue #34): -p 5 -s 3 -I includes custom fields on open & closed."""
+    # Arrange
+    items = [
+        {
+            "id": "PVTI_34",
+            "status": "In Progress",
+            "sprint": 3,
+            "sequence": 1,
+            "lOE (hrs)": 3.0,
+            "actual (hrs)": 1.0,
+            "target Date": "2026-12-31",
+            "priority": "High",
+            "content": {
+                "number": 34,
+                "repository": "glnnlhmn/p-mip",
+                "title": "Open sprint item",
+                "state": "OPEN",
+                "type": "Issue",
+            },
+        },
+        {
+            "id": "PVTI_24",
+            "status": "Done",
+            "sprint": 3,
+            "sequence": 2,
+            "priority": "Medium",
+            "content": {
+                "number": 24,
+                "repository": "glnnlhmn/p-mip",
+                "title": "Closed sprint item",
+                "state": "CLOSED",
+                "type": "Issue",
+            },
+        },
+    ]
+    monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
+    monkeypatch.setattr(cmd_get, "run_gh_json", _make_item_list_gh_stub(items))
+    out = io.StringIO()
+
+    # Act
+    code = cmd_get.run_get(project_number=5, sprint=3, list_issues=True, stream=out)
+
+    # Assert
+    assert code == 0
+    issues = {i["number"]: i for i in parse_json_stream(out)["data"]["issues"]}
+    open_item = issues[34]
+    assert open_item["sequence"] == 1
+    assert open_item["loe_hrs"] == 3.0
+    assert open_item["actual_hrs"] == 1.0
+    assert open_item["target_date"] == "2026-12-31"
+    assert open_item["priority"] == "High"
+
+    closed_item = issues[24]
+    assert closed_item["sequence"] == 2
+    assert closed_item["priority"] == "Medium"
+    assert closed_item["loe_hrs"] is None
+    assert closed_item["actual_hrs"] is None
+    assert closed_item["target_date"] is None
+
+
+@pytest.mark.unit
+def test_project_issues_with_details_include_custom_fields(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_owner: OwnerConfig,
+) -> None:
+    """Verify TC-50 (Issue #34): -p 5 -I -d keeps custom fields with -d metadata."""
+    # Arrange
+    items = [
+        {
+            "id": "PVTI_34",
+            "status": "Todo",
+            "sprint": 3,
+            "sequence": 1,
+            "lOE (hrs)": 2.5,
+            "actual (hrs)": 1.5,
+            "target Date": "2026-12-31",
+            "priority": "High",
+            "labels": ["enhancement", "cli"],
+            "assignees": ["glnnlhmn"],
+            "milestone": {"title": "First Light"},
+            "content": {
+                "number": 34,
+                "repository": "glnnlhmn/p-mip",
+                "title": "Include project custom fields",
+                "state": "OPEN",
+                "body": "Body text.",
+                "comments": [{"body": "Note"}],
+                "type": "Issue",
+            },
+        }
+    ]
+    monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
+    monkeypatch.setattr(cmd_get, "run_gh_json", _make_item_list_gh_stub(items))
+    out = io.StringIO()
+
+    # Act
+    code = cmd_get.run_get(
+        project_number=5,
+        list_issues=True,
+        details=True,
+        stream=out,
+    )
+
+    # Assert
+    assert code == 0
+    issue = parse_json_stream(out)["data"]["issues"][0]
+    assert issue["sequence"] == 1
+    assert issue["loe_hrs"] == 2.5
+    assert issue["actual_hrs"] == 1.5
+    assert issue["target_date"] == "2026-12-31"
+    assert issue["priority"] == "High"
+    assert issue["labels"] == ["enhancement", "cli"]
+    assert issue["assignees"] == ["glnnlhmn"]
+    assert issue["milestone"] == "First Light"
+    assert issue["body"] == "Body text."
+    assert len(issue["comments"]) == 1
+
+
+@pytest.mark.unit
+def test_sprint_issues_with_details_include_custom_fields(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_owner: OwnerConfig,
+) -> None:
+    """Verify TC-51 (Issue #34): -p 5 -s 3 -I -d keeps custom fields with -d metadata."""
+    # Arrange
+    items = [
+        {
+            "id": "PVTI_34",
+            "status": "Todo",
+            "sprint": 3,
+            "sequence": 1,
+            "lOE (hrs)": 2.5,
+            "actual (hrs)": 1.5,
+            "target Date": "2026-12-31",
+            "priority": "High",
+            "labels": ["enhancement", "cli"],
+            "assignees": ["glnnlhmn"],
+            "milestone": {"title": "First Light"},
+            "content": {
+                "number": 34,
+                "repository": "glnnlhmn/p-mip",
+                "title": "Include project custom fields",
+                "state": "OPEN",
+                "body": "Sprint body text.",
+                "comments": [{"body": "Sprint note"}],
+                "type": "Issue",
+            },
+        }
+    ]
+    monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
+    monkeypatch.setattr(cmd_get, "run_gh_json", _make_item_list_gh_stub(items))
+    out = io.StringIO()
+
+    # Act
+    code = cmd_get.run_get(
+        project_number=5,
+        sprint=3,
+        list_issues=True,
+        details=True,
+        stream=out,
+    )
+
+    # Assert
+    assert code == 0
+    issue = parse_json_stream(out)["data"]["issues"][0]
+    assert issue["sequence"] == 1
+    assert issue["loe_hrs"] == 2.5
+    assert issue["actual_hrs"] == 1.5
+    assert issue["target_date"] == "2026-12-31"
+    assert issue["priority"] == "High"
+    assert issue["labels"] == ["enhancement", "cli"]
+    assert issue["assignees"] == ["glnnlhmn"]
+    assert issue["milestone"] == "First Light"
+    assert issue["body"] == "Sprint body text."
+    assert len(issue["comments"]) == 1
+
+
 # ------------------------------------------------------------------------------
 # GROUP 3: Edge Cases & Boundary Conditions
 # Note: Only closed projects, missing readme/items, Unicode text, empty sprint
-# filter, draft items without repo, empty repo issue list, and state hydration.
+# filter, draft items without repo, empty repo issue list, state hydration,
+# and missing/malformed Project V2 custom fields (Issue #34: TC-47, TC-49).
 # ------------------------------------------------------------------------------
 
 
@@ -954,6 +1182,96 @@ def test_project_state_hydration_fetches_once_per_repo_skips_drafts(
         ("owner/repo-a", 2): "closed",
         ("owner/repo-b", 3): "open",
     }
+
+
+@pytest.mark.regression
+def test_project_issues_missing_custom_fields_default_none(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_owner: OwnerConfig,
+) -> None:
+    """Verify TC-47 (Issue #34): omitted/None custom fields normalize to None."""
+    # Arrange
+    items = [
+        {
+            "id": "PVTI_10",
+            "status": "Todo",
+            "sprint": 3,
+            "content": {
+                "number": 10,
+                "repository": "glnnlhmn/p-mip",
+                "title": "No custom fields",
+                "state": "OPEN",
+                "type": "Issue",
+            },
+        }
+    ]
+    monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
+    monkeypatch.setattr(cmd_get, "run_gh_json", _make_item_list_gh_stub(items))
+    out_proj = io.StringIO()
+    out_sprint = io.StringIO()
+
+    # Act
+    code_proj = cmd_get.run_get(project_number=5, list_issues=True, stream=out_proj)
+    code_sprint = cmd_get.run_get(
+        project_number=5,
+        sprint=3,
+        list_issues=True,
+        stream=out_sprint,
+    )
+
+    # Assert
+    assert code_proj == 0
+    assert code_sprint == 0
+    for stream in (out_proj, out_sprint):
+        issue = parse_json_stream(stream)["data"]["issues"][0]
+        assert issue["sequence"] is None
+        assert issue["loe_hrs"] is None
+        assert issue["actual_hrs"] is None
+        assert issue["target_date"] is None
+        assert issue["priority"] is None
+
+
+@pytest.mark.regression
+def test_project_issues_malformed_hours_custom_fields_default_none(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_owner: OwnerConfig,
+) -> None:
+    """Verify TC-49 (Issue #34): non-numeric hours degrade safely to None."""
+    # Arrange
+    items = [
+        {
+            "id": "PVTI_34_BAD",
+            "status": "Todo",
+            "sprint": 3,
+            "sequence": 1,
+            "lOE (hrs)": "TBD",
+            "actual (hrs)": True,
+            "target Date": "2026-12-31",
+            "priority": "High",
+            "content": {
+                "number": 34,
+                "repository": "glnnlhmn/p-mip",
+                "title": "Malformed hours",
+                "state": "OPEN",
+                "type": "Issue",
+            },
+        }
+    ]
+    monkeypatch.setattr(cmd_get, "load_runtime_config", lambda _p: sample_owner)
+    monkeypatch.setattr(cmd_get, "run_gh_json", _make_item_list_gh_stub(items))
+    out = io.StringIO()
+
+    # Act
+    code = cmd_get.run_get(project_number=5, list_issues=True, stream=out)
+
+    # Assert
+    assert code == 0
+    issue = parse_json_stream(out)["data"]["issues"][0]
+    assert issue["loe_hrs"] is None
+    assert issue["actual_hrs"] is None
+    assert issue["sequence"] == 1
+    assert issue["target_date"] == "2026-12-31"
+    assert issue["priority"] == "High"
 
 
 # ------------------------------------------------------------------------------
