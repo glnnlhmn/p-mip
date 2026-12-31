@@ -10,7 +10,9 @@ Operational Role:
     - ``mip get -p <NUM> [-d]`` emits project metadata, custom fields, and
       (with ``-d``) ``readme`` plus summary counts.
     - ``mip get -p <NUM> -I [-d]`` returns open project issues only, sorted by
-      repository, with ``state`` distinct from board ``Status``.
+      repository, with ``state`` distinct from board ``Status`` and Project V2
+      custom fields (``sequence``, ``loe_hrs``, ``actual_hrs``, ``target_date``,
+      ``priority``).
     - ``mip get -p <NUM> -s <NUM> [-I] [-d]`` computes numeric sprint summaries
       (``open``, ``closed``, ``todo``, ``blocked``) and optionally lists both
       open and closed issues.
@@ -34,7 +36,7 @@ from p_mip.errors import ConfigInvalidError, GhInvalidJsonError, PMipError
 from p_mip.gh_client import run_gh_json
 from p_mip.output import emit_error, emit_success
 
-__version__ = "1.0.0+build.7"
+__version__ = "1.0.0+build.8"
 
 __all__ = ["run_get"]
 
@@ -87,6 +89,13 @@ def _extract_milestone_title(raw: Any) -> str | None:
     if isinstance(raw, dict) and raw.get("title"):
         return str(raw["title"]).strip()
     return str(raw).strip() if isinstance(raw, str) and raw.strip() else None
+
+
+def _extract_optional_hours(raw: Any) -> int | float | None:
+    """Return numeric hours (excluding bools), or None for missing/malformed values."""
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return raw
+    return None
 
 
 def _item_repo_and_number(item: dict[str, Any]) -> tuple[str, int] | None:
@@ -209,6 +218,11 @@ def _normalize_project_issue(
         "state": _item_state(item, content, state_map),
         "status": item.get("status") or "",
         "sprint": item.get("sprint"),
+        "sequence": item.get("sequence"),
+        "loe_hrs": _extract_optional_hours(item.get("lOE (hrs)")),
+        "actual_hrs": _extract_optional_hours(item.get("actual (hrs)")),
+        "target_date": item.get("target Date"),
+        "priority": item.get("priority"),
     }
     if details:
         _attach_project_details(issue, item, content)
