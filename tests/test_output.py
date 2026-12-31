@@ -18,7 +18,7 @@ from p_mip import output
 from p_mip.errors import PMipError
 from p_mip.output import SCHEMA_VERSION, emit_error, emit_success
 
-__version__ = "1.0.0+build.1"
+__version__ = "1.0.0+build.2"
 
 _EXPECTED_SUCCESS_PARAMS: tuple[tuple[str, Any], ...] = (
     ("command", inspect.Parameter.empty),
@@ -27,11 +27,13 @@ _EXPECTED_SUCCESS_PARAMS: tuple[tuple[str, Any], ...] = (
     ("args", inspect.Parameter.empty),
     ("data", inspect.Parameter.empty),
     ("stream", None),
+    ("pretty", False),
 )
 _EXPECTED_ERROR_PARAMS: tuple[tuple[str, Any], ...] = (
     ("command", inspect.Parameter.empty),
     ("error", inspect.Parameter.empty),
     ("stream", None),
+    ("pretty", False),
 )
 
 
@@ -92,7 +94,8 @@ def test_emit_success_envelope_structure() -> None:
 
 # ==============================================================================
 # GROUP 2: Core Logic & Happy Paths
-# Note: Covers error envelope shape, raw key casing, None data, and stdout default.
+# Note: Covers error envelope shape, raw key casing, None data, stdout default,
+# and Issue #24 pretty=True/False formatting (TC-13, TC-14, TC-15).
 # ==============================================================================
 
 
@@ -186,9 +189,60 @@ def test_emit_success_defaults_to_stdout(capsys: pytest.CaptureFixture[str]) -> 
     assert payload["data"] == {"ok": True}
 
 
+@pytest.mark.unit
+def test_emit_success_pretty_true_indents_valid_json() -> None:
+    """Verify TC-13: pretty=True emits valid 2-space indented JSON on emit_success."""
+    buffer = io.StringIO()
+
+    emit_success(
+        command="get",
+        owner="glnnlhmn",
+        owner_type="user",
+        args={"project": 5},
+        data={"items": [{"number": 24}]},
+        stream=buffer,
+        pretty=True,
+    )
+
+    raw = buffer.getvalue()
+    assert raw.endswith("\n")
+    assert "\n  " in raw
+    assert raw == json.dumps(json.loads(raw), indent=2) + "\n"
+
+
+@pytest.mark.unit
+def test_emit_error_pretty_true_indents_valid_json() -> None:
+    """Verify TC-14: pretty=True emits valid 2-space indented JSON on emit_error."""
+    buffer = io.StringIO()
+    err = PMipError("boom", details={"status": 500})
+
+    emit_error(command="get", error=err, stream=buffer, pretty=True)
+
+    raw = buffer.getvalue()
+    assert raw.endswith("\n")
+    assert "\n  " in raw
+    assert raw == json.dumps(json.loads(raw), indent=2) + "\n"
+
+
+@pytest.mark.unit
+def test_emit_error_default_is_single_line_raw_json() -> None:
+    """Verify TC-15: emit_error defaults to compact single-line JSON."""
+    buffer = io.StringIO()
+    err = PMipError("boom", details={"retry": False})
+
+    emit_error(command="get", error=err, stream=buffer)
+
+    raw = buffer.getvalue()
+    assert raw.endswith("\n")
+    stripped = raw.rstrip("\n")
+    assert "\n" not in stripped
+    assert stripped == json.dumps(json.loads(stripped))
+
+
 # ==============================================================================
 # GROUP 3: Edge Cases & Boundary Conditions
-# Note: Covers empty containers, UTC ISO-8601 format, UTF-8, and stream isolation.
+# Note: Covers empty containers, UTC ISO-8601 format, UTF-8, stream isolation,
+# and pretty=True Unicode round-trip (TC-16).
 # ==============================================================================
 
 
@@ -289,8 +343,40 @@ def test_emit_success_is_single_line_raw_json() -> None:
     stripped = buffer.getvalue().strip()
     assert "\n" not in stripped
     assert "\r" not in stripped
-    assert "\n  " not in stripped
+    assert "\n " not in stripped
     assert stripped == json.dumps(json.loads(stripped))
+
+
+@pytest.mark.regression
+def test_emit_success_and_error_pretty_utf8_roundtrip() -> None:
+    """Verify TC-16: pretty=True preserves Unicode strings on both serializers."""
+    success_buf = io.StringIO()
+    error_buf = io.StringIO()
+    text = "Sprint 3 — café & façade"
+
+    emit_success(
+        command="get",
+        owner="glnnlhmn",
+        owner_type="user",
+        args={"query": text},
+        data={"note": text},
+        stream=success_buf,
+        pretty=True,
+    )
+    emit_error(
+        command="get",
+        error=PMipError(text, details={"note": text}),
+        stream=error_buf,
+        pretty=True,
+    )
+
+    success_raw = success_buf.getvalue()
+    error_raw = error_buf.getvalue()
+    assert "\n  " in success_raw
+    assert "\n  " in error_raw
+    assert json.loads(success_raw)["data"]["note"] == text
+    assert json.loads(error_raw)["error"]["message"] == text
+    assert json.loads(error_raw)["error"]["details"]["note"] == text
 
 
 # ==============================================================================

@@ -20,6 +20,11 @@ def _utc_now_iso() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _dump_json(payload: dict[str, Any], *, pretty: bool) -> str:
+    indent = 2 if pretty else None
+    return json.dumps(payload, indent=indent) + "\n"
+
+
 def emit_success(
     *,
     command: str,
@@ -28,6 +33,7 @@ def emit_success(
     args: dict[str, Any],
     data: Any,
     stream: Any = None,
+    pretty: bool = False,
 ) -> None:
     """Write the standard success envelope as raw JSON to stdout."""
     payload = {
@@ -44,7 +50,7 @@ def emit_success(
         "data": data,
     }
     target = stream if stream is not None else sys.stdout
-    target.write(json.dumps(payload) + "\n")
+    target.write(_dump_json(payload, pretty=pretty))
 
 
 def emit_error(
@@ -52,6 +58,7 @@ def emit_error(
     command: str,
     error: PMipError,
     stream: Any = None,
+    pretty: bool = False,
 ) -> None:
     """Write the standard error envelope as raw JSON to stderr."""
     payload = {
@@ -69,4 +76,4 @@ def emit_error(
         },
     }
     target = stream if stream is not None else sys.stderr
-    target.write(json.dumps(payload) + "\n")
+    target.write(_dump_json(payload, pretty=pretty))
