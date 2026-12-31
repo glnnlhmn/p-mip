@@ -20,6 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        # Matches requires-python = ">=3.13" in pyproject.toml
         python-version: ["3.13"]
 
     steps:
@@ -35,12 +36,17 @@ jobs:
       - name: Install build backend, project, and quality/test tools
         shell: bash
         run: |
+          # p-mip has zero runtime dependencies (dependencies = []); only [dev] tools install
           python -m pip install --upgrade pip setuptools wheel
           pip install -e ".[dev]"
 
       - name: Check Ruff formatting
         shell: bash
         run: ruff format --check src/ tests/
+
+      - name: Check Black formatting
+        shell: bash
+        run: black --check src/ tests/
 
       - name: Run Ruff linter
         shell: bash
@@ -72,6 +78,7 @@ jobs:
       - name: Enforce Radon cyclomatic complexity gate from crisp.toml
         shell: bash
         run: |
+          # Fail on any function graded worse than radon_max_grade (default: C+)
           python - <<'PY'
           import pathlib, subprocess, sys, tomllib
           grades = ["A", "B", "C", "D", "E", "F"]
