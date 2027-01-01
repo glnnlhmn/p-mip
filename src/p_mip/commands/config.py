@@ -65,6 +65,19 @@ def _run_gh(cmd: list[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _parse_gh_json[T](stdout: str, command: str, expected: type[T]) -> T:
+    """Decode a gh response and check its root before inspecting the contents."""
+    try:
+        payload = json.loads(stdout)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Invalid JSON from {command}: {exc}") from exc
+
+    if not isinstance(payload, expected):
+        kind = "object" if expected is dict else "array"
+        raise ValueError(f"Unexpected response from {command}: expected a JSON {kind}.")
+    return payload
+
+
 def _record_issues(
     issues: dict[str, list[str]],
     section: str,
@@ -143,9 +156,9 @@ def _check_owner(owner: OwnerConfig) -> list[str]:
 
     # Guard against truncated or non-JSON responses from gh api.
     try:
-        payload = json.loads(res.stdout)
-    except json.JSONDecodeError as exc:
-        return [f"Invalid JSON from gh api users/{owner.name}: {exc}"]
+        payload = _parse_gh_json(res.stdout, f"gh api users/{owner.name}", dict)
+    except ValueError as exc:
+        return [str(exc)]
 
     # Normalize GitHub's "Organization" string to match config schema's "org".
     api_type = str(payload.get("type", "")).lower()
@@ -185,9 +198,9 @@ def _check_project(
 
     # Guard against malformed JSON from gh project view.
     try:
-        json.loads(res.stdout)
-    except json.JSONDecodeError as exc:
-        return [f"Invalid JSON from gh project view: {exc}"]
+        _parse_gh_json(res.stdout, "gh project view", dict)
+    except ValueError as exc:
+        return [str(exc)]
     return []
 
 
@@ -262,9 +275,9 @@ def _check_fields(
         return [detail]
 
     try:
-        payload = json.loads(res.stdout)
-    except json.JSONDecodeError as exc:
-        return [f"Invalid JSON from gh project field-list: {exc}"]
+        payload = _parse_gh_json(res.stdout, "gh project field-list", dict)
+    except ValueError as exc:
+        return [str(exc)]
 
     # Index valid field dictionaries by name for O(1) schema comparison.
     live_map = {
@@ -302,9 +315,9 @@ def _get_linked_repos(
         return ([], [detail])
 
     try:
-        payload = json.loads(res.stdout)
-    except json.JSONDecodeError as exc:
-        return ([], [f"Invalid JSON from gh project item-list: {exc}"])
+        payload = _parse_gh_json(res.stdout, "gh project item-list", dict)
+    except ValueError as exc:
+        return ([], [str(exc)])
 
     repos: set[str] = set()
     # Skip draft or non-issue items that lack a content.repository field.
@@ -328,9 +341,9 @@ def _check_single_repo_labels(
         return [detail]
 
     try:
-        payload = json.loads(res.stdout)
-    except json.JSONDecodeError as exc:
-        return [f"Invalid JSON from gh label list ({repo}): {exc}"]
+        payload = _parse_gh_json(res.stdout, f"gh label list ({repo})", list)
+    except ValueError as exc:
+        return [str(exc)]
 
     present = {
         str(entry["name"]) for entry in payload if isinstance(entry, dict) and "name" in entry
