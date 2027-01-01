@@ -18,7 +18,7 @@ from p_mip.config import DEFAULT_RUNTIME_CONFIG
 from p_mip.errors import PMipError
 from p_mip.output import emit_error
 
-__file_version__ = "1.0.0+build.3"
+__file_version__ = "1.0.0+build.1"
 
 _REPO_RE = re.compile(r"^[^/\s]+/[^/\s]+$")
 
