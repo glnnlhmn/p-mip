@@ -1,7 +1,7 @@
 """Path: tests/test_commands/test_config.py
 
 Offline unit, regression, integration, and integrity tests for
-``p_mip.commands.config`` (TC-01..TC-32).
+``p_mip.commands.config`` (TC-01..TC-32, TC-35..TC-36).
 
 Operational Role:
  Verifies the read-only ``mip config -p <NUM>`` diagnostic command using
@@ -676,6 +676,50 @@ def test_cmd_config_gh_subcommand_failures_handled(
     assert section_key in payload["data"]["issues"]
     if section_key == "gh_cli":
         assert set(payload["data"]["issues"].keys()) == {"gh_cli"}
+
+
+@pytest.mark.regression
+@pytest.mark.parametrize(
+    ("prefix", "stdout", "section", "expected"),
+    [
+        pytest.param(("gh", "api"), "[]", "owner", "object", id="TC-35_owner_array"),
+        pytest.param(("gh", "api"), "null", "owner", "object", id="TC-35_owner_null"),
+        pytest.param(("gh", "project", "view"), "false", "project", "object", id="TC-35_project"),
+        pytest.param(("gh", "project", "field-list"), "42", "fields", "object", id="TC-35_fields"),
+        pytest.param(("gh", "project", "item-list"), '"x"', "repos", "object", id="TC-35_items"),
+        pytest.param(("gh", "label", "list"), "{}", "labels", "array", id="TC-36_labels_object"),
+        pytest.param(("gh", "label", "list"), "null", "labels", "array", id="TC-36_labels_null"),
+    ],
+)
+def test_cmd_config_unexpected_json_root(
+    prefix: tuple[str, ...],
+    stdout: str,
+    section: str,
+    expected: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    valid_owner_toml: Path,
+    valid_schema_toml: Path,
+    make_gh_runner: Callable[..., Any],
+) -> None:
+    """Report the invalid response shape instead of crashing or reporting schema drift."""
+    runner = _make_failing_runner(make_gh_runner(), prefix, stdout=stdout, stderr="", returncode=0)
+    monkeypatch.setattr("shutil.which", lambda _name: "/usr/bin/gh")
+    monkeypatch.setattr("subprocess.run", runner)
+
+    exit_code = run_config(
+        project_number=5,
+        config_path=valid_owner_toml,
+        schema_path=valid_schema_toml,
+    )
+
+    data = _parse_stdout_json(capsys)["data"]
+    assert exit_code == 1
+    _assert_data_contract(data, expected_ok=False)
+    assert set(data["issues"]) == {section}
+    for message in data["issues"][section]:
+        assert " ".join(prefix) in message
+        assert f"expected a JSON {expected}" in message
 
 
 @pytest.mark.regression

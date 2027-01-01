@@ -107,6 +107,11 @@ mip branches -r glnnlhmn/p-mip -d
 
 Read-only environment and schema verification against a target GitHub project.
 
+If a `gh` command returns an unexpected JSON root, `mip config` exits with code 1
+and reports the command and expected type under the corresponding `data.issues`
+section. Owner, project, field and item queries expect objects. Label queries
+expect arrays.
+
 | Flag | Description |
 | :--- | :--- |
 | `-p`, `--project NUM` | Target project number (required) |
