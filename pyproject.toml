@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "p-mip"
-version = "0.1.0"
+version = "1.0.0"
 description = "Raw JSON data extraction CLI for GitHub projects, open issues, and branches via gh."
 readme = "README.md"
 requires-python = ">=3.13"
