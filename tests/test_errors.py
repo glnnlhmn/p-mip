@@ -6,6 +6,8 @@ Unit, regression, and integrity tests for p_mip.errors exception hierarchy.
 from __future__ import annotations
 
 import inspect
+import io
+import json
 from typing import Any
 
 import pytest
@@ -19,6 +21,7 @@ from p_mip.errors import (
     GhNotFoundError,
     PMipError,
 )
+from p_mip.output import emit_error
 
 __version__ = "1.0.0+build.1"
 
@@ -209,6 +212,23 @@ def test_subclasses_catchable_as_pmip_error_with_args(
 
     assert exc_info.value.args == (message,)
     assert exc_info.value.code == expected_code
+
+
+@pytest.mark.unit
+@pytest.mark.regression
+@pytest.mark.parametrize("initial", [{"status": 502}, {}])
+def test_pmip_error_copies_caller_details(initial: dict[str, Any]) -> None:
+    """Verify TC-13: later edits to a caller's dict do not change the error envelope."""
+    details = dict(initial)
+    err = PMipError("request failed", details=details)
+    details["status"] = 200
+
+    stream = io.StringIO()
+    emit_error(command="get", error=err, stream=stream)
+    assert json.loads(stream.getvalue())["error"]["details"] == initial
+
+    err.details["status"] = 503
+    assert details["status"] == 200
 
 
 # ==============================================================================

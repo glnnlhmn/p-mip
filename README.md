@@ -158,6 +158,8 @@ All runtime output is emitted as raw JSON via `src/p_mip/output.py` (`SCHEMA_VER
 }
 ```
 
+For programmatic callers, `PMipError` takes a shallow copy of the supplied details dictionary. Later edits to its top-level entries do not change the error envelope.
+
 ### Error Codes (`src/p_mip/errors.py`)
 
 | Exception Class | Error Code | Exit Code |
